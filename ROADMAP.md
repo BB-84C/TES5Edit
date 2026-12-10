@@ -1707,6 +1707,18 @@ Impact on later phases:
 - Callers no longer need a follow-up `elements.copy_child_to` for MHDT; `copyRecordBody:true` is enough for a WRLD override. `Large References`/RNAM still stays out by CK rule.
 - The x64 LiteDebug build is the deployed artifact; serve mode suppresses upstream's "you started the 64bit version" prompt, so x64 is safe for SSE automation but a GUI/manual run on SSE would show it.
 
+## FO4 coverage for the light list (contract 0.38, 2026-12-10)
+
+FO4 turned out to be a superset of TES5 here rather than a different layout: same LIGH\DATA sequence,
+same XCLL/LGTM first fourteen fields, same Inherits word and LTMP->LGTM resolution. The gaps were FNAM
+(fadeValue, a DATA sibling the struct walk cannot reach), four FO4-only light scalars and FO4's height-fog
+cell-lighting family; all are now in the reply.
+
+Acceptance: `Fallout4.esm:00001E44` (DmndEarlsHouse01) in one call, 0.31 s, 317 references / 14 lights,
+`cellLighting` with `000C5858 DiamondInteriorTemplate`. The inheritance branch is still unexercised by
+real data (`inheritsMask 0` in both the TES5 and FO4 acceptance cells), so `inheritsMask` stays visible
+for the first cell that actually uses it.
+
 ## One-call light lists and resolved cell lighting (contract 0.37, 2026-12-10)
 
 A light list used to cost one `elements.children` walk per light plus separate cell-lighting reads;

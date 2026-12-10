@@ -453,6 +453,12 @@ XRDS unit as `native` (it is not a world-unit radius there); TES5/FO4 replies ar
 block (local XCLL, its LGTM template, and the inheritance-resolved `effective` values) for interior
 cells. The reply without the flag is unchanged.
 
+## 0.38 — FO4 fields for the light list
+
+`includeLightRadius` now also emits `baseLight.fadeValue` (FNAM), the FO4 light scalars
+(`constant`/`scalar`/`exponent`/`godRaysNearClip`) and FO4's height-fog cell-lighting fields. TES5
+replies gain only `fadeValue`; both changes are additive and gated on the flag.
+
 ## What stays additive
 
 - New fields under `supports.*` subtrees.
