@@ -46,10 +46,14 @@ implied by this extension.
 accepted only for `mode:"override"` with `deepCopy:true`; either other
 combination is `invalid_request` before any copy. With it, a record that owns an
 `IwbMainRecord.ChildGroup` gets its own member payload copied through the native
-record `Assign` seam and then the child group added into the same override,
-instead of only the child-group content. The existing `dfNoCopyAsOverride`
-member rule is unchanged, and the response echoes `copyRecordBody`. Clients must
-not infer it from `supports`; send it explicitly and inspect the echo.
+record `Assign` seam plus a second element-level member pass, and then the child
+group is added into the same override, instead of only the child-group content.
+The `dfNoCopyAsOverride` rule is unchanged except that the WRLD max-height payload
+(`MHDT`, which upstream flags for TES5/FO76/SF1 even though it is ordinary record
+payload) is copied explicitly; `Large References`/RNAM still stays out. The
+response echoes `copyRecordBody` and reports `copyRecordBodyMembersCopied` plus a
+`copyRecordBodyDiagnostics` object. Clients must not infer any of this from
+`supports`; send it explicitly and inspect the echo.
 
 Acceptance is bounded to the observed Starfield Win64 session and its 188-file
 population, with field, resource-window and lifecycle exclusions. It is not

@@ -24,6 +24,7 @@ implementation
 uses
   Classes,
   SysUtils,
+  wbDefinitionsSignatures,
   wbImplementation,
   xeAutomationErrors,
   xeAutomationMutationPolicy,
@@ -1096,9 +1097,25 @@ var
   lOverwrite: Boolean;
   lAddRequiredMasters: Boolean;
   lOverwroteExisting: Boolean;
+  lBodyMembersCopied: Integer;
+  lBodyMembersSkipped: Integer;
+  lBodyMembersFailed: Integer;
+  lBodyDefMembers: Integer;
+  lBodyDefResolved: Integer;
+  lCopiedContainer: IwbContainerElementRef;
+  lSourceMember: IwbElement;
+  lAssignedMember: IwbElement;
+  lBodyFailureDetail: string;
+  lBodyResolvedSignatures: string;
+  lBodyUnresolvedSignatures: string;
+  lSourceRecordDef: IwbRecordDef;
+  lMemberDef: IwbRecordMemberDef;
+  lMemberSignatureDef: IwbSignatureDef;
+  lMemberSignature: TwbSignature;
   lEditorIDPrefix: string;
   lEditorIDSuffix: string;
   lDeniedReason: string;
+  j: Integer;
 begin
   if not xeAutomationMutationPolicyConsentSatisfied(lDeniedReason) then begin
     Result := xeAutomationErrorsBuildConsentRequired('records.copy_into', 'records-mutation', lDeniedReason);
@@ -1167,6 +1184,14 @@ begin
     end;
   end;
   lOverwroteExisting := Assigned(lExistingTarget) and lOverwrite;
+  lBodyMembersCopied := 0;
+  lBodyMembersSkipped := 0;
+  lBodyMembersFailed := 0;
+  lBodyDefMembers := 0;
+  lBodyDefResolved := 0;
+  lBodyFailureDetail := '';
+  lBodyResolvedSignatures := '';
+  lBodyUnresolvedSignatures := '';
 
   lNativeDeepCopy := lDeepCopy;
   if lOverwroteExisting then
@@ -1226,6 +1251,75 @@ begin
           );
           lCopiedRecord := xeAutomationIdentifyCopiedMainRecord(lCopiedElement, lSourceRecord.ChildGroup, lSourceRecord, lTargetFile, False);
         end;
+        // A record-level Assign cannot materialize every member shape. TES5 WRLD MHDT is a
+        // variable-size subrecord struct whose row/column counts are callbacks over its own
+        // Dimensions member, so the native record pass leaves it out while an element-level
+        // Assign at the member index copies it correctly. Re-run the element copy over the
+        // record definition's member list, resolving each source member by its signature so
+        // members the lazy element tree does not expose are still addressable. Already-copied
+        // members are simply assigned again; dfNoCopyAsOverride members stay out (CK rule).
+        if Supports(lCopiedRecord, IwbContainerElementRef, lCopiedContainer)
+           and Supports(lSourceRecord.Def, IwbRecordDef, lSourceRecordDef) then begin
+          lBodyDefMembers := lSourceRecordDef.MemberCount;
+          for j := 0 to Pred(lSourceRecordDef.MemberCount) do begin
+            lMemberDef := lSourceRecordDef.Members[j];
+            if not Assigned(lMemberDef) then
+              Continue;
+            if not Supports(lMemberDef, IwbSignatureDef, lMemberSignatureDef) then
+              Continue;
+            lMemberSignature := lMemberSignatureDef.DefaultSignature;
+            // dfNoCopyAsOverride is the native "do not copy this on an override" rule and it is
+            // what keeps TES5 RNAM/Large References out, exactly as CK does. Upstream xEdit also
+            // marks the WRLD max-height payload (MHDT) with it for TES5/FO76/SF1, but that member
+            // is ordinary record payload (the terrain height grid the caller asked for), so
+            // copyRecordBody copies it explicitly by member index; every other flagged member
+            // stays out.
+            if (dfNoCopyAsOverride in lMemberDef.DefFlags) and (lMemberSignature <> MHDT) then begin
+              Inc(lBodyMembersSkipped);
+              Continue;
+            end;
+            try
+              lSourceMember := lSourceRecord.ElementBySignature[lMemberSignature];
+            except
+              lSourceMember := nil;
+            end;
+            if not Assigned(lSourceMember) then begin
+              if Length(lBodyUnresolvedSignatures) < 900 then
+                lBodyUnresolvedSignatures := lBodyUnresolvedSignatures + lMemberSignature + ';';
+              Continue;
+            end;
+            Inc(lBodyDefResolved);
+            if Length(lBodyResolvedSignatures) < 900 then
+              lBodyResolvedSignatures := lBodyResolvedSignatures + lMemberSignature + ';';
+            try
+              lAssignedMember := lCopiedContainer.Assign(j, lSourceMember, False);
+              if Assigned(lAssignedMember) then
+                Inc(lBodyMembersCopied)
+              else begin
+                Inc(lBodyMembersFailed);
+                if Length(lBodyFailureDetail) < 1200 then
+                  lBodyFailureDetail := lBodyFailureDetail + Format('%d/%s/no-effect;',
+                    [j, lMemberSignature]);
+              end;
+            except
+              on E: Exception do begin
+                Inc(lBodyMembersFailed);
+                if Length(lBodyFailureDetail) < 1200 then
+                  lBodyFailureDetail := lBodyFailureDetail + Format('%d/%s/%s;',
+                    [j, lMemberSignature, E.Message]);
+              end;
+            end;
+          end;
+          // The member pass re-assigns EDID from the raw source, so re-apply the requested
+          // rename exactly as the native deep copy does for the record-level seam.
+          if ((lEditorIDPrefix <> '') or (lEditorIDSuffix <> ''))
+             and not lCopiedRecord.IsDeleted and (lSourceRecord.EditorID <> '') then
+            try
+              lCopiedRecord.EditorID := lEditorIDPrefix + lSourceRecord.EditorID + lEditorIDSuffix;
+            except
+              Inc(lBodyMembersFailed);
+            end;
+        end;
       end else begin
         lCopiedElement := wbCopyElementToFile(
           lCopySource,
@@ -1254,6 +1348,23 @@ begin
       Result.S['mode'] := lMode;
       Result.B['deepCopy'] := lDeepCopy;
       Result.B['copyRecordBody'] := lCopyRecordBody;
+      if lCopyRecordBody then begin
+        // Members recovered by the post-pass after the native record-level Assign, plus the
+        // element/member populations that pass walked. Diagnostics, not a second contract.
+        Result.I['copyRecordBodyMembersCopied'] := lBodyMembersCopied;
+        with Result.O['copyRecordBodyDiagnostics'] do begin
+          I['definitionMembers'] := lBodyDefMembers;
+          I['definitionMembersResolved'] := lBodyDefResolved;
+          I['definitionMembersSkipped'] := lBodyMembersSkipped;
+          I['memberCopyFailures'] := lBodyMembersFailed;
+          if lBodyFailureDetail <> '' then
+            S['memberFailureDetail'] := lBodyFailureDetail;
+          if lBodyResolvedSignatures <> '' then
+            S['resolvedSignatures'] := lBodyResolvedSignatures;
+          if lBodyUnresolvedSignatures <> '' then
+            S['unresolvedSignatures'] := lBodyUnresolvedSignatures;
+        end;
+      end;
       Result.B['overwrite'] := lOverwrite;
       Result.B['overwroteExisting'] := lOverwroteExisting;
       Result.O['source'].S['file'] := lSourceLocator.FileName;
@@ -1648,3 +1759,5 @@ begin
 end;
 
 end.
+
+

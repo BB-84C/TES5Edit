@@ -134,31 +134,42 @@ or `deepCopy:false` with `true` is `invalid_request` before any mutation:
 
 With `true`, the record's own member payload is copied through the native record
 `Assign` seam and the child group is then added into the same override, instead of
-copying only ChildGroup-owned content. Two properties are load-bearing:
+copying only ChildGroup-owned content. Three properties are load-bearing:
 
 1. The body copy runs **before** the child-group copy. A main-record `Assign`
    releases the target's elements, so a child-group copy that ran first would be
    dropped again.
 2. `dfNoCopyAsOverride` members keep their existing rule and stay out of the
    override (for TES5 WRLD that is `Large References` / RNAM, matching CK).
+3. After that native pass, a second element-level pass re-copies the source
+   record's members by member index, resolving each source member by its
+   signature. This exists because a record-level `Assign` cannot materialize
+   every member shape; it is what actually carries TES5 WRLD
+   `MHDT - Max Height Data`. Upstream also flags MHDT with
+   `dfNoCopyAsOverride` for TES5/FO76/SF1, but it is ordinary record payload
+   (the terrain height grid), so `copyRecordBody` copies MHDT explicitly while
+   every other flagged member stays out. Already-copied members are assigned
+   again from the same source, so the result is still a faithful copy, and
+   `editorIdPrefix`/`editorIdSuffix` are re-applied to EDID afterwards.
 
-Response adds `copyRecordBody` next to `deepCopy`; the copy result otherwise keeps
-its shape (`mode`, `overwrite`, `overwroteExisting`, `source`, `target`, `locator`,
-`masters`, `record`). `records.copy_into` copy sources are still exactly the
-`file`+`formId` given by the caller, never an implicit winner lookup.
+Response adds `copyRecordBody` next to `deepCopy`, plus `copyRecordBodyMembersCopied`
+and a `copyRecordBodyDiagnostics` object (`definitionMembers`,
+`definitionMembersResolved`, `definitionMembersSkipped`, `memberCopyFailures`,
+and, when non-empty, `memberFailureDetail`, `resolvedSignatures`,
+`unresolvedSignatures`). The copy result otherwise keeps its shape (`mode`,
+`overwrite`, `overwroteExisting`, `source`, `target`, `locator`, `masters`,
+`record`). `records.copy_into` copy sources are still exactly the `file`+`formId`
+given by the caller, never an implicit winner lookup.
 
-Bounded game-level acceptance (2026-12-10, Classic SSE stock read, unsaved state):
-copying `WRLD 0000003C` (winner `Dragonborn.esm`) matches the winner member for
-member except `Large References` (RNAM, by design) and `MHDT - Max Height Data`.
-MHDT is a residual native limitation, not a `dfNoCopyAsOverride` rule: the member
-is a variable-size struct whose row/column counts are callbacks over
-`Dimensions`, and it is not carried by a record-level `Assign` into a fresh
-target. Workaround until a later slice: copy that member with
-`elements.copy_child_to` after the record copy. Re-copying over an **existing**
-shell (`overwrite:true`) is where the pre-existing path was demonstrably wrong: it
-produced a 10-member record with default payload (`FULL`/`EDID` null,
-`DefaultClimate`, `Land: -2048`) while `copyRecordBody:true` produced the faithful
-15-member body plus the child group.
+Bounded game-level acceptance (2026-12-10, Classic SSE stock read, unsaved state,
+x64 LiteDebug binary): copying `WRLD 0000003C` (winner `Dragonborn.esm`) matches
+the winner member for member except `Large References` (RNAM, by design) — the
+copy carries 16 members to the winner's 17, and `MHDT - Max Height Data` compares
+equal including its `Dimensions` and `Cell Heights` payload. Re-copying over an
+**existing** shell (`overwrite:true`) is where the pre-existing path was
+demonstrably wrong: it produced a 10-member record with default payload
+(`FULL`/`EDID` null, `DefaultClimate`, `Land: -2048`) while `copyRecordBody:true`
+produced the faithful 16-member body plus the child group.
 
 ## Element Mutation Verbs (0.11)
 

@@ -1692,3 +1692,17 @@ Previously unknown, now known:
 Impact on later phases:
 - Scene-data's Classic writer can use `copyRecordBody:true` for the WRLD override and must still copy MHDT with `elements.copy_child_to` until a later slice materializes non-materialized variable-size members before the record copy.
 - Acceptance for this surface is bounded to one Classic SSE record on unsaved in-memory state. FO4/Starfield families, save/reload persistence of the new path, and `mode:"new"` support are not covered.
+
+## `copyRecordBody` — WRLD max-height payload (0.27 follow-up, 2026-12-10)
+
+What this round delivered:
+- `records.copy_into` with `copyRecordBody:true` now also carries `MHDT - Max Height Data` on a WRLD override. Acceptance (Classic SSE stock read, unsaved state, LiteDebug/Win64 56,482,878 B `7A3A165E...1D27A2`): copied `WRLD 0000003C` matches the `Dragonborn.esm` winner member for member except `Large References`/RNAM, with MHDT equal including `Dimensions` and `Cell Heights` (16 members to the winner's 17, `mhdt_equal=true`). Re-copying over the old 10-member shell with `overwrite:true` gives the same faithful result.
+- The member pass resolves each source member by its definition signature and re-assigns it at its member index, so members the record-level `Assign` cannot materialize are still copied; `editorIdPrefix`/`editorIdSuffix` are re-applied afterwards. Response reports `copyRecordBodyMembersCopied` and `copyRecordBodyDiagnostics`.
+
+Previously unknown, now known:
+- The earlier "MHDT is not carried by a record-level Assign" reading was wrong in its cause. Upstream defines the WRLD max-height member with `.IncludeFlag(dfNoCopyAsOverride, not wbIsFallout4)` (`Core/wbDefinitionsCommon.pas`, `wbWorldMaxHeight`), so xEdit deliberately refuses to copy it on an override in TES5/FO76/SF1 while copying it in FO4. The native record pass and `elements.copy_child_to` without an explicit index both honour that flag; copying by member index (index 2 for TES5 WRLD) does carry it, which is how scene-data's manual path got it.
+- A record definition's member list is the reliable iteration surface: `IwbRecordDef.MemberCount/Members` exposes MHDT even though the flag-based skip happens before any element resolution, and `ElementBySignature['MHDT']` resolves the source payload.
+
+Impact on later phases:
+- Callers no longer need a follow-up `elements.copy_child_to` for MHDT; `copyRecordBody:true` is enough for a WRLD override. `Large References`/RNAM still stays out by CK rule.
+- The x64 LiteDebug build is the deployed artifact; serve mode suppresses upstream's "you started the 64bit version" prompt, so x64 is safe for SSE automation but a GUI/manual run on SSE would show it.
