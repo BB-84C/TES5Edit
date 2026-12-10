@@ -154,7 +154,7 @@ begin
   Result := TJsonObject.Create;
   // Additive development contract, not a release revision. Clients must check
   // the measurement capability AND result marker; ordinary records.get is not it.
-  Result.S['contractVersion'] := '0.29';
+  Result.S['contractVersion'] := '0.31';
   xeAutomationWriteValueDetailsCapabilities(Result.O['supports'].O['elementValueDetails']);
   xeWriteReadSetMeasurementCapabilities(Result.O['supports'].O['readSetMeasurement']);
   if wbGameMode = gmSSE then

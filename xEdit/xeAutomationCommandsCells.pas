@@ -1,0 +1,409 @@
+unit xeAutomationCommandsCells;
+
+{ Cell-scoped reference enumeration for the scene renderer and the agent tooling.
+
+  `cell.references` returns every object reference (REFR / ACHR) that belongs to one CELL:
+  persistent and temporary child groups as well as interior cells whose children hang directly
+  off the cell. It never walks up to the worldspace, so a request always stays inside the cell
+  the caller asked for.
+
+  Each entry carries the winning record identity, its base object (with the resolution the callers
+  used to reimplement by hand: BaseRecord instead of the NAME display string, and the base Model
+  path), the raw DATA position/rotation, XSCL, the disabled/deleted record flags, XLKR and the
+  owning cell. Paging is offset/limit over the collected list.
+
+  Read-only: nothing is mutated and no file is saved. }
+
+interface
+
+procedure xeAutomationRegisterCellCommands;
+
+implementation
+
+uses
+  SysUtils,
+  Classes,
+  Math,
+  Variants,
+  Windows,
+  JsonDataObjects,
+  wbInterface,
+  wbImplementation,
+  wbDefinitionsSignatures,
+  xeAutomationDataLookup,
+  xeAutomationErrors,
+  xeAutomationObjectModel,
+  xeAutomationRegistry,
+  xeAutomationTypes;
+
+const
+  xeCellRefsDefaultLimit = 500;
+  xeCellRefsMaxLimit = 2000;
+  xeCellRefsDefaultMaxRefs = 20000;
+  xeCellRefsMaxMaxRefs = 100000;
+  xeCellRefsMaxGroupDepth = 6;
+
+type
+  TxeCellRefList = array of IwbMainRecord;
+
+// Reject arguments the command does not understand instead of silently ignoring them: a typo in
+// a switch name otherwise produces a successful-looking reply with the requested data missing.
+procedure xeCellRejectUnknownArgs(const AArgs: TJsonObject; const AAllowed: array of string);
+var
+  lNames: TStringList;
+  i: Integer;
+begin
+  lNames := TStringList.Create;
+  try
+    lNames.CaseSensitive := False;
+    for i := Low(AAllowed) to High(AAllowed) do
+      lNames.Add(AAllowed[i]);
+    for i := 0 to Pred(AArgs.Count) do
+      if lNames.IndexOf(AArgs.Names[i]) < 0 then
+        raise xeAutomationInvalidRequest(Format(
+          'Automation cell.references does not accept the argument "%s"; allowed: %s',
+          [AArgs.Names[i], lNames.CommaText]));
+  finally
+    lNames.Free;
+  end;
+end;
+
+function xeCellContainer(const AElement: IwbElement): IwbContainerElementRef;
+begin
+  Result := nil;
+  if not Assigned(AElement) then
+    Exit;
+  if not Supports(AElement, IwbContainerElementRef, Result) then
+    Result := nil;
+end;
+
+function xeCellChildByPath(const AElement: IwbElement; const APath: string): IwbElement;
+var
+  lContainer: IwbContainerElementRef;
+begin
+  Result := nil;
+  lContainer := xeCellContainer(AElement);
+  if not Assigned(lContainer) then
+    Exit;
+  try
+    Result := lContainer.ElementByPath[APath];
+  except
+    Result := nil;
+  end;
+end;
+
+// JsonDataObjects serialises a Double through FloatToStr, which emits exponent notation for
+// denormal magnitudes (a TES5 REFR can carry a 4e-6 residue on an axis). Sub-metre-milli noise is
+// meaningless for a scene transform, so clamp it to zero and round the rest; that keeps every
+// emitted number in plain decimal form and therefore valid JSON for the clients.
+function xeCellSafeFloat(const AValue: Double): Double;
+begin
+  if IsNan(AValue) or IsInfinite(AValue) then
+    Exit(0);
+  if Abs(AValue) < 1e-3 then
+    Exit(0);
+  if Abs(AValue) > 1e15 then
+    Exit(AValue);
+  Result := RoundTo(AValue, -6);
+end;
+
+function xeCellElementFloat(const AElement: IwbElement): Double;
+var
+  lValue: Variant;
+begin
+  Result := 0;
+  if not Assigned(AElement) then
+    Exit;
+  try
+    lValue := AElement.NativeValue;
+  except
+    Exit;
+  end;
+  case VarType(lValue) and varTypeMask of
+    varSingle, varDouble:
+      Result := Double(lValue);
+    varSmallint, varInteger, varLongWord, varInt64, varShortInt, varByte, varWord, varUInt64:
+      Result := Int64(lValue);
+  end;
+end;
+
+function xeCellSafePathValue(const AElement: IwbElement; const APath: string): string;
+var
+  lChild: IwbElement;
+begin
+  Result := '';
+  lChild := xeCellChildByPath(AElement, APath);
+  if not Assigned(lChild) then
+    Exit;
+  try
+    Result := Trim(lChild.EditValue);
+  except
+    Result := '';
+  end;
+end;
+
+// Try the engine's Model sub-struct first, then the bare MODL subrecord (older records), so the
+// model path resolves for TES5, FO4 and Starfield without the caller guessing the layout.
+// MODL is stored relative to Data and with whatever casing the author used, while consumers
+// (scene renderer, asset resolver) need the logical VFS path: "meshes/..." lower-cased and with
+// forward slashes. Emit both so nobody has to re-derive it.
+function xeCellLogicalModelPath(const AModel: string): string;
+var
+  i: Integer;
+  lChar: Char;
+begin
+  Result := '';
+  if Trim(AModel) = '' then
+    Exit;
+  Result := 'meshes/' + LowerCase(Trim(AModel));
+  for i := 1 to Length(Result) do begin
+    lChar := Result[i];
+    if lChar = '\' then
+      Result[i] := '/';
+  end;
+end;
+
+function xeCellModelPath(const ABase: IwbMainRecord): string;
+begin
+  Result := '';
+  if not Assigned(ABase) then
+    Exit;
+  Result := xeCellSafePathValue(ABase, 'Model\MODL');
+  if Result = '' then
+    Result := xeCellSafePathValue(ABase, 'MODL');
+  if Result = '' then
+    Result := xeCellSafePathValue(ABase, 'Model\MOD2');
+end;
+
+procedure xeCellWriteVector(const ATarget: TJsonObject; const ARecord: IwbMainRecord;
+  const APrefix: string);
+var
+  lX, lY, lZ: IwbElement;
+begin
+  lX := xeCellChildByPath(ARecord, 'DATA\' + APrefix + '\X');
+  lY := xeCellChildByPath(ARecord, 'DATA\' + APrefix + '\Y');
+  lZ := xeCellChildByPath(ARecord, 'DATA\' + APrefix + '\Z');
+  ATarget.F['x'] := xeCellSafeFloat(xeCellElementFloat(lX));
+  ATarget.F['y'] := xeCellSafeFloat(xeCellElementFloat(lY));
+  ATarget.F['z'] := xeCellSafeFloat(xeCellElementFloat(lZ));
+  ATarget.B['present'] := Assigned(lX) or Assigned(lY) or Assigned(lZ);
+end;
+
+procedure xeCellCollectGroup(const AGroup: IwbGroupRecord; ADepth: Integer;
+  const AMaxRefs: Integer; var AList: TxeCellRefList; var AScanned: Integer;
+  var ATruncated: Boolean);
+var
+  i: Integer;
+  lElement: IwbElement;
+  lSubGroup: IwbGroupRecord;
+  lRecord: IwbMainRecord;
+  lSignature: string;
+begin
+  if ATruncated or (not Assigned(AGroup)) or (ADepth > xeCellRefsMaxGroupDepth) then
+    Exit;
+  for i := 0 to Pred(AGroup.ElementCount) do begin
+    if ATruncated then
+      Exit;
+    lElement := AGroup.Elements[i];
+    if not Assigned(lElement) then
+      Continue;
+    Inc(AScanned);
+    if Supports(lElement, IwbGroupRecord, lSubGroup) then begin
+      xeCellCollectGroup(lSubGroup, ADepth + 1, AMaxRefs, AList, AScanned, ATruncated);
+      Continue;
+    end;
+    if not Supports(lElement, IwbMainRecord, lRecord) then
+      Continue;
+    lSignature := UpperCase(Trim(lRecord.Signature));
+    if (lSignature <> 'REFR') and (lSignature <> 'ACHR') then
+      Continue;
+    if Length(AList) >= AMaxRefs then begin
+      ATruncated := True;
+      Exit;
+    end;
+    SetLength(AList, Length(AList) + 1);
+    AList[Pred(Length(AList))] := lRecord;
+  end;
+end;
+
+function xeAutomationCellReferences(const AArgs: TJsonObject): TJsonObject;
+var
+  lFile: IwbFile;
+  lRecord, lCell, lBase: IwbMainRecord;
+  lGroup: IwbGroupRecord;
+  lGrid: TwbGridCell;
+  lGridPair: TJsonArray;
+  lRefs: TxeCellRefList;
+  lRefsArray: TJsonArray;
+  lRefObject, lBaseObject: TJsonObject;
+  lOffset, lLimit, lMaxRefs, lScanned, i, lTotal, lLast: Integer;
+  lTruncated: Boolean;
+  lFormID, lSignature, lBaseFormID, lXlkr, lCellName: string;
+  lScale: Double;
+begin
+  xeCellRejectUnknownArgs(AArgs, ['file', 'formId', 'grid', 'offset', 'limit', 'maxRefs']);
+
+  lFile := xeAutomationRequirePluginFile(xeAutomationRequireStringArg(AArgs, 'file'));
+  lRecord := xeAutomationResolveMainRecordInFile(lFile,
+    xeAutomationRequireStringArg(AArgs, 'formId'));
+  if not Assigned(lRecord) then
+    raise xeAutomationInvalidRequest(
+      'Automation cell.references formId does not resolve in the addressed file');
+
+  // Two addressing modes: an explicit CELL, or a WRLD plus an exterior grid coordinate.
+  if AArgs.Contains('grid') then begin
+    if AArgs.Types['grid'] <> jdtArray then
+      raise xeAutomationInvalidRequest('Automation cell.references grid must be a [x, y] pair');
+    lGridPair := AArgs.A['grid'];
+    if (lGridPair.Count <> 2) or (not (lGridPair.Types[0] in [jdtInt, jdtLong])) or
+       (not (lGridPair.Types[1] in [jdtInt, jdtLong])) then
+      raise xeAutomationInvalidRequest('Automation cell.references grid must be a [x, y] pair');
+    if not SameText(lRecord.Signature, 'WRLD') then
+      raise xeAutomationInvalidRequest(
+        'Automation cell.references needs a WRLD record when grid is given');
+    lGrid.x := Integer(lGridPair.L[0]);
+    lGrid.y := Integer(lGridPair.L[1]);
+    lCell := lRecord.ChildByGridCell[lGrid];
+    if not Assigned(lCell) then
+      raise xeAutomationRecordNotFound(lFile.FileName, lRecord.LoadOrderFormID.ToString(False));
+  end else begin
+    lCell := lRecord;
+    if not SameText(lCell.Signature, 'CELL') then
+      raise xeAutomationInvalidRequest(
+        'Automation cell.references needs a CELL record, or a WRLD record plus grid');
+  end;
+
+  lOffset := 0;
+  if AArgs.Contains('offset') then begin
+    if not (AArgs.Types['offset'] in [jdtInt, jdtLong]) then
+      raise xeAutomationInvalidRequest('Automation cell.references offset must be an integer');
+    lOffset := Integer(AArgs.L['offset']);
+  end;
+  if lOffset < 0 then
+    raise xeAutomationInvalidRequest('Automation cell.references offset must not be negative');
+
+  lLimit := xeCellRefsDefaultLimit;
+  if AArgs.Contains('limit') then begin
+    if not (AArgs.Types['limit'] in [jdtInt, jdtLong]) then
+      raise xeAutomationInvalidRequest('Automation cell.references limit must be an integer');
+    lLimit := Integer(AArgs.L['limit']);
+  end;
+  if (lLimit < 1) or (lLimit > xeCellRefsMaxLimit) then
+    raise xeAutomationInvalidRequest(Format(
+      'Automation cell.references limit must be 1..%d', [xeCellRefsMaxLimit]));
+
+  lMaxRefs := xeCellRefsDefaultMaxRefs;
+  if AArgs.Contains('maxRefs') then begin
+    if not (AArgs.Types['maxRefs'] in [jdtInt, jdtLong]) then
+      raise xeAutomationInvalidRequest('Automation cell.references maxRefs must be an integer');
+    lMaxRefs := Integer(AArgs.L['maxRefs']);
+  end;
+  if (lMaxRefs < 1) or (lMaxRefs > xeCellRefsMaxMaxRefs) then
+    raise xeAutomationInvalidRequest(Format(
+      'Automation cell.references maxRefs must be 1..%d', [xeCellRefsMaxMaxRefs]));
+
+  SetLength(lRefs, 0);
+  lScanned := 0;
+  lTruncated := False;
+  lGroup := lCell.ChildGroup;
+  if Assigned(lGroup) then
+    xeCellCollectGroup(lGroup, 0, lMaxRefs, lRefs, lScanned, lTruncated);
+
+  Result := TJsonObject.Create;
+  try
+    Result.O['cell'].S['file'] := lCell._File.FileName;
+    Result.O['cell'].S['formId'] := lCell.LoadOrderFormID.ToString(False);
+    Result.O['cell'].S['signature'] := lCell.Signature;
+    if Trim(lCell.EditorID) <> '' then
+      Result.O['cell'].S['editorId'] := lCell.EditorID;
+    // XCLC only exists on exterior cells; interior cells carry an interior DATA block instead.
+    Result.O['cell'].B['exterior'] := Assigned(xeCellChildByPath(lCell, 'XCLC'));
+    // The player-visible cell name (FULL); synthetic cells such as navmesh generators have none.
+    lCellName := xeCellSafePathValue(lCell, 'FULL');
+    if lCellName <> '' then
+      Result.O['cell'].S['name'] := lCellName;
+    if AArgs.Contains('grid') then begin
+      Result.O['grid'].A['pair'].Add(lGrid.x);
+      Result.O['grid'].A['pair'].Add(lGrid.y);
+    end;
+    Result.I['scannedElements'] := lScanned;
+    Result.I['total'] := Length(lRefs);
+    Result.I['offset'] := lOffset;
+    Result.I['limit'] := lLimit;
+    Result.B['collectionTruncated'] := lTruncated;
+
+    lRefsArray := Result.A['references'];
+    lTotal := Length(lRefs);
+    lLast := lTotal - 1;
+    if lOffset + lLimit - 1 < lLast then
+      lLast := lOffset + lLimit - 1;
+    for i := lOffset to lLast do begin
+      lRefObject := lRefsArray.AddObject;
+      lFormID := lRefs[i].LoadOrderFormID.ToString(False);
+      lSignature := lRefs[i].Signature;
+      lRefObject.S['file'] := lRefs[i]._File.FileName;
+      lRefObject.S['formId'] := lFormID;
+      lRefObject.S['signature'] := lSignature;
+      if Trim(lRefs[i].EditorID) <> '' then
+        lRefObject.S['editorId'] := lRefs[i].EditorID;
+
+      lBase := lRefs[i].BaseRecord;
+      lBaseObject := lRefObject.O['base'];
+      if Assigned(lBase) then begin
+        lBaseFormID := lBase.LoadOrderFormID.ToString(False);
+        lBaseObject.S['file'] := lBase._File.FileName;
+        lBaseObject.S['formId'] := lBaseFormID;
+        lBaseObject.S['signature'] := lBase.Signature;
+        if Trim(lBase.EditorID) <> '' then
+          lBaseObject.S['editorId'] := lBase.EditorID;
+        lBaseObject.S['model'] := xeCellModelPath(lBase);
+        if lBaseObject.S['model'] <> '' then
+          lBaseObject.S['modelLogical'] := xeCellLogicalModelPath(lBaseObject.S['model']);
+      end else begin
+        // Unresolved base: report the raw link so callers can still see it in the cell.
+        try
+          lBaseFormID := lRefs[i].BaseRecordID.ToString(False);
+        except
+          lBaseFormID := '';
+        end;
+        if lBaseFormID <> '' then
+          lBaseObject.S['formId'] := lBaseFormID;
+        lBaseObject.S['model'] := '';
+      end;
+      if lBaseObject.S['model'] = '' then
+        lBaseObject.S['modelLogical'] := '';
+
+      xeCellWriteVector(lRefObject.O['position'], lRefs[i], 'Position');
+      xeCellWriteVector(lRefObject.O['rotation'], lRefs[i], 'Rotation');
+
+      lScale := 1.0;
+      if Assigned(xeCellChildByPath(lRefs[i], 'XSCL')) then
+        lScale := xeCellElementFloat(xeCellChildByPath(lRefs[i], 'XSCL'));
+      lRefObject.F['scale'] := xeCellSafeFloat(lScale);
+
+      lRefObject.B['initiallyDisabled'] := lRefs[i].IsInitiallyDisabled;
+      lRefObject.B['deleted'] := lRefs[i].IsDeleted;
+
+      lXlkr := xeCellSafePathValue(lRefs[i], 'XLKR');
+      if lXlkr <> '' then
+        lRefObject.S['xlkr'] := lXlkr;
+
+      lRefObject.O['cell'].S['file'] := lCell._File.FileName;
+      lRefObject.O['cell'].S['formId'] := lCell.LoadOrderFormID.ToString(False);
+    end;
+
+    Result.I['returned'] := lRefsArray.Count;
+    Result.B['truncated'] := (lOffset + lRefsArray.Count) < lTotal;
+    Result.B['hasMore'] := (lOffset + lRefsArray.Count) < lTotal;
+  except
+    Result.Free;
+    raise;
+  end;
+end;
+
+procedure xeAutomationRegisterCellCommands;
+begin
+  xeAutomationRegisterCommand('cell.references', xeAutomationCellReferences);
+end;
+
+end.

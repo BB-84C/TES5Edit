@@ -22,6 +22,7 @@ implementation
 uses
   SysUtils,
   Classes,
+  Math,
   Variants,
   Windows,
   JsonDataObjects,
@@ -206,6 +207,46 @@ begin
   end;
 end;
 
+// Reject arguments the command does not understand instead of silently ignoring them: a typo in
+// a switch name produced a successful-looking reply with the requested data missing.
+procedure xeTerrainRejectUnknownArgs(const AArgs: TJsonObject; const AAllowed: array of string);
+var
+  lNames: TStringList;
+  i: Integer;
+begin
+  lNames := TStringList.Create;
+  try
+    lNames.CaseSensitive := False;
+    for i := Low(AAllowed) to High(AAllowed) do
+      lNames.Add(AAllowed[i]);
+    for i := 0 to Pred(AArgs.Count) do
+      if lNames.IndexOf(AArgs.Names[i]) < 0 then
+        raise xeAutomationInvalidRequest(Format(
+          'Automation terrain.land_layers does not accept the argument "%s"; allowed: %s',
+          [AArgs.Names[i], lNames.CommaText]));
+  finally
+    lNames.Free;
+  end;
+end;
+
+function xeTerrainHexToBytes(const AHex: string): TBytes;
+var
+  i: Integer;
+begin
+  SetLength(Result, Length(AHex) div 2);
+  for i := 0 to Pred(Length(Result)) do
+    Result[i] := Byte(StrToInt('$' + Copy(AHex, i * 2 + 1, 2)));
+end;
+
+function xeTerrainSafeFloat(const AValue: Double): Double;
+begin
+  if IsNan(AValue) or IsInfinite(AValue) then
+    Exit(0);
+  if Abs(AValue) < 1e-3 then
+    Exit(0);
+  Result := RoundTo(AValue, -6);
+end;
+
 procedure xeTerrainWriteLayerHeader(const ATarget: TJsonObject; const AKind: string;
   const ALayerIndex: Integer; const AHeader: IwbElement);
 var
@@ -376,22 +417,36 @@ procedure xeTerrainWriteHeight(const ATarget: TJsonObject; const AVhgt: IwbEleme
 var
   lOffset, lRows, lRowOut: IwbElement;
   lHex: string;
+  lBytes: TBytes;
   lRowContainer, lContainer: IwbContainerElementRef;
-  lRowArray: TJsonArray;
+  lRowJson, lRowsJson: TJsonArray;
   lRowNumber, lColumn: Integer;
   lValue: TJsonArray;
 begin
   if not Assigned(AVhgt) then
     Exit;
-  // Simple-record mode stores VHGT as the raw 4 + 1089 + 3 byte payload.
+  // Simple-record mode stores VHGT as the raw 4 + 1089 + 3 byte payload. Decode it here so
+  // consumers get the 33x33 vertex grid plus the offset instead of a hex blob they must parse.
   if (not Assigned(xeTerrainContainer(AVhgt))) or
      (xeTerrainContainer(AVhgt).ElementCount = 0) then begin
     lHex := xeTerrainElementHex(AVhgt);
-    if lHex <> '' then begin
-      ATarget.S['layout'] := 'f32 offset, 1089 signed bytes, 3 unused bytes (little endian)';
+    if (lHex <> '') and (Length(lHex) >= (4 + 1089) * 2) then begin
+      lBytes := xeTerrainHexToBytes(lHex);
+      ATarget.S['layout'] := 'f32 offset, 1089 signed bytes (33x33, row = south->north), 3 unused';
+      ATarget.F['offset'] := xeTerrainSafeFloat(PSingle(@lBytes[0])^);
+      ATarget.I['byteCount'] := Length(lBytes);
+      ATarget.B['hasHeights'] := True;
+      lRowsJson := ATarget.A['rows'];
+      for lRowNumber := 0 to 32 do begin
+        lRowJson := lRowsJson.AddArray;
+        for lColumn := 0 to 32 do
+          lRowJson.Add(ShortInt(lBytes[4 + lRowNumber * 33 + lColumn]));
+      end;
+      ATarget.I['rowCount'] := 33;
+      ATarget.I['columnCount'] := 33;
       ATarget.S['rawHex'] := lHex;
-      ATarget.I['byteCount'] := Length(lHex) div 2;
-    end;
+    end else
+      ATarget.B['hasHeights'] := False;
     Exit;
   end;
   lOffset := xeTerrainChildByPath(AVhgt, 'Offset');
@@ -401,20 +456,11 @@ begin
   if not Assigned(lRows) then
     Exit;
   lContainer := xeTerrainContainer(lRows);
-  if (not Assigned(lContainer)) or (lContainer.ElementCount = 0) then begin
-    // Simple-record mode stores VHGT as the raw 4 + 1089 + 3 byte payload.
-    lHex := xeTerrainElementHex(AVhgt);
-    if lHex <> '' then begin
-      ATarget.S['layout'] := 'f32 offset, 1089 signed bytes, 3 unused bytes (little endian)';
-      ATarget.S['rawHex'] := lHex;
-      ATarget.I['byteCount'] := Length(lHex) div 2;
-      Exit;
-    end;
+  if (not Assigned(lContainer)) or (lContainer.ElementCount = 0) then
     Exit;
-  end;
-  lRowArray := ATarget.A['rows'];
+  lRowsJson := ATarget.A['rows'];
   for lRowNumber := 0 to Pred(lContainer.ElementCount) do begin
-    lValue := lRowArray.AddArray;
+    lValue := lRowsJson.AddArray;
     lRowOut := lContainer.Elements[lRowNumber];
     lRowContainer := xeTerrainContainer(lRowOut);
     if not Assigned(lRowContainer) then
@@ -422,9 +468,10 @@ begin
     for lColumn := 0 to Pred(lRowContainer.ElementCount) do
       lValue.Add(xeTerrainElementInt64(lRowContainer.Elements[lColumn]));
   end;
-  ATarget.I['rowCount'] := lRowArray.Count;
-  if lRowArray.Count > 0 then
-    ATarget.I['columnCount'] := lRowArray.A[0].Count;
+  ATarget.I['rowCount'] := lRowsJson.Count;
+  if lRowsJson.Count > 0 then
+    ATarget.I['columnCount'] := lRowsJson.A[0].Count;
+  ATarget.B['hasHeights'] := lRowsJson.Count > 0;
 end;
 
 function xeTerrainSignatureOf(const AElement: IwbElement): string;
@@ -609,12 +656,19 @@ begin
     lDecodedLimit := Integer(AArgs.L['alphaLimit']);
   end;
 
+  xeTerrainRejectUnknownArgs(AArgs, ['file', 'formId', 'gridMin', 'gridMax', 'maxCells',
+    'alpha', 'alphaLimit', 'includeHeight', 'includeHeights', 'heights']);
+
   lIncludeHeight := False;
-  if AArgs.Contains('includeHeight') then begin
-    if AArgs.Types['includeHeight'] <> jdtBool then
-      raise xeAutomationInvalidRequest('Automation terrain.land_layers includeHeight must be a boolean');
-    lIncludeHeight := AArgs.B['includeHeight'];
-  end;
+  // Accept the singular and the two common plural spellings: an ignored switch here silently
+  // produced height-less replies for consumers that guessed a different name.
+  for lAlphaText in ['includeHeight', 'includeHeights', 'heights'] do
+    if AArgs.Contains(lAlphaText) then begin
+      if AArgs.Types[lAlphaText] <> jdtBool then
+        raise xeAutomationInvalidRequest(Format(
+          'Automation terrain.land_layers %s must be a boolean', [lAlphaText]));
+      lIncludeHeight := AArgs.B[lAlphaText];
+    end;
 
   Result := TJsonObject.Create;
   try
