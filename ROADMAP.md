@@ -1707,6 +1707,22 @@ Impact on later phases:
 - Callers no longer need a follow-up `elements.copy_child_to` for MHDT; `copyRecordBody:true` is enough for a WRLD override. `Large References`/RNAM still stays out by CK rule.
 - The x64 LiteDebug build is the deployed artifact; serve mode suppresses upstream's "you started the 64bit version" prompt, so x64 is safe for SSE automation but a GUI/manual run on SSE would show it.
 
+## One-call light lists and resolved cell lighting (contract 0.37, 2026-12-10)
+
+A light list used to cost one `elements.children` walk per light plus separate cell-lighting reads;
+godot-product measured ~1 minute of a 93 s cell load on exactly that. `includeLightRadius:true` now
+returns the TES5/FO4 `LIGH` prototype (`baseLight`: radius, colour, flags, falloff, flicker) beside the
+per-reference `XRDS` radius, and resolves the cell's `XCLL` against its `LGTM` lighting template into
+`cellLighting.effective` (keeping `local`, `template` and the `inheritsMask` visible so a disagreement
+is diagnosable).
+
+Acceptance against scene-data's `light-list-inn.txt` for `000133C6`: one call, 8 lights, every position,
+rotation, scale, radius, colour, flicker and the whole cell lighting block match (72 checks, 64 pass).
+The 8 remaining items are the `flags` encoding only: scene-data's txt carries a renumbered bit set
+(5 / 13) while the record stores 9 / 4105 (`Dynamic`+`Flicker` [+`Shadow Omnidirectional`]); the reply
+gives both the raw word and xEdit's rendering, and the difference is a caller-side index, not a data
+disagreement.
+
 ## Starfield light parameters + override diffs (contract 0.36, 2026-12-10)
 
 Starfield does not store a light the way TES5/FO4 do: the reference carries `XLIG` (FOV, luminous
