@@ -26,7 +26,8 @@ type
   end;
 
 function xeCanonicalizeScriptId(const AId: string; const ARequireAgentWrite: Boolean;
-  out ANormalizedId, AAbsolutePath: string; out ARejectionKind: string): Boolean;
+  out ANormalizedId, AAbsolutePath: string; out ARejectionKind: string;
+  const ACreateAgentRoot: Boolean = False): Boolean;
 function xeListScripts(const APrefix: string; const ALimit: Integer;
   out AScripts: TArray<TxeScriptMeta>; out ATotal: Integer; out ATruncated: Boolean): Boolean;
 function xeReadScript(const AId: string; out ASource: string): Boolean; overload;
@@ -361,7 +362,8 @@ begin
 end;
 
 function xeCanonicalizeScriptId(const AId: string; const ARequireAgentWrite: Boolean;
-  out ANormalizedId, AAbsolutePath: string; out ARejectionKind: string): Boolean;
+  out ANormalizedId, AAbsolutePath: string; out ARejectionKind: string;
+  const ACreateAgentRoot: Boolean): Boolean;
 begin
   Result := False;
   ANormalizedId := '';
@@ -380,8 +382,14 @@ begin
   if ARequireAgentWrite and not xeIdIsUnderAgentRoot(ANormalizedId) then
     Exit;
 
+  // The write path must be able to create a missing Agent/ directory inside the script
+  // root: a first-ever scripts.write into an empty -S: root used to be rejected as
+  // path_outside_namespace because the candidate check cannot create it by default.
+  if ACreateAgentRoot then
+    ForceDirectories(ExtractFilePath(AAbsolutePath));
+
   if ARequireAgentWrite then begin
-    if not xeCandidatePathIsUnderAgentRoot(AAbsolutePath) then
+    if not xeCandidatePathIsUnderAgentRoot(AAbsolutePath, ACreateAgentRoot) then
       Exit;
   end else if not xeCandidatePathIsUnderScriptsRoot(AAbsolutePath) then
     Exit;
@@ -576,7 +584,8 @@ begin
   AAlreadyExists := False;
   ARejectionKind := '';
 
-  if not xeCanonicalizeScriptId(AId, False, lNormalizedId, lAbsolutePath, ARejectionKind) then
+  // Write path: allowed to materialize Agent/ inside an otherwise empty script root.
+  if not xeCanonicalizeScriptId(AId, False, lNormalizedId, lAbsolutePath, ARejectionKind, True) then
     Exit;
   if not xeIdIsUnderAgentRoot(lNormalizedId) then begin
     ARejectionKind := xeScriptStoragePathOutsideNamespace;
@@ -692,3 +701,5 @@ begin
 end;
 
 end.
+
+

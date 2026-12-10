@@ -1,4 +1,4 @@
-﻿{******************************************************************************
+{******************************************************************************
 
   This Source Code Form is subject to the terms of the Mozilla Public License,
   v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain
@@ -22,6 +22,7 @@ implementation
 
 uses
   xeHostActivity,
+  JsonDataObjects,
   xeAutomationCommandsCleaning,
   xeAutomationCommandsFileHygiene,
   xeAutomationCommandsJobs,
@@ -46,6 +47,20 @@ const
   // stubs. Keep the message-pipe buffer above those response sizes so large
   // read-only enumerations do not get misreported as broken-pipe daemon failures.
   xeAutomationServeBufferSize = 4 * 1024 * 1024;
+  // A message-mode pipe refuses a message larger than its output buffer, and the
+  // raising WriteFile used to escape into the 50 ms serve timer, which then disabled
+  // the listener for good (one huge reply killed the whole daemon). Leave room for the
+  // error envelope below the buffer and answer oversized results explicitly; a reply is
+  // never truncated onto the wire.
+  // XE_AUTOMATION_SMALL_SERVE_LIMIT exists only so the oversize path can be exercised
+  // with an ordinary small reply in a throwaway build; it is never defined for a
+  // shipped binary (same convention as the WB_*_TESTS defines in Core).
+{$IFDEF XE_AUTOMATION_SMALL_SERVE_LIMIT}
+  xeAutomationServeResponseLimitBytes = 1024;
+{$ELSE}
+  xeAutomationServeResponseLimitBytes = xeAutomationServeBufferSize - (64 * 1024);
+{$ENDIF}
+  xeAutomationServeOversizeErrorCode = 'response_too_large';
 
 var
   xeAutomationServeActive: Boolean;
@@ -162,22 +177,30 @@ begin
   if Length(aBytes) = 0 then
     Exit;
 
-  if not WriteFile(xeAutomationServePipeHandle, aBytes[0], Length(aBytes), lWritten, nil) then begin
-    lError := GetLastError;
-    if lError in [ERROR_BROKEN_PIPE, ERROR_PIPE_NOT_CONNECTED, ERROR_NO_DATA] then begin
-      // A client can disconnect after sending its request but before reading the
-      // response. That should drop only this exchange, not terminate the daemon.
+  // This procedure must never raise: it runs inside the 50 ms serve timer, and an
+  // escaping exception used to disable the listener and shut the daemon down. Pipe
+  // write problems are connection-local — reset the pipe and let the next poll create
+  // a fresh instance.
+  try
+    if not WriteFile(xeAutomationServePipeHandle, aBytes[0], Length(aBytes), lWritten, nil) then begin
+      lError := GetLastError;
+      // ERROR_BROKEN_PIPE / ERROR_PIPE_NOT_CONNECTED / ERROR_NO_DATA: a client that
+      // disconnected mid-exchange. Any other error (including a message that exceeds
+      // the pipe buffer) also only costs this one exchange.
+      if lError <> 0 then
+        xeAutomationServeLoopResetPipe;
+      Exit;
+    end;
+
+    if lWritten <> Cardinal(Length(aBytes)) then begin
+      // External pipe clients can race close/read timing on the nonblocking
+      // message pipe; treat peer loss as connection-local, not daemon-fatal.
       xeAutomationServeLoopResetPipe;
       Exit;
     end;
-    RaiseLastOSError(lError);
-  end;
-
-  if lWritten <> Cardinal(Length(aBytes)) then begin
-    // External pipe clients can race close/read timing on the nonblocking
-    // message pipe; treat peer loss as connection-local, not daemon-fatal.
-    xeAutomationServeLoopResetPipe;
-    Exit;
+  except
+    on E: Exception do
+      xeAutomationServeLoopResetPipe;
   end;
 end;
 
@@ -252,10 +275,47 @@ begin
   xeAutomationServePipeNameValue := '';
 end;
 
+function xeAutomationServeLoopRequestCommand(const aRequestText: string): string;
+var
+  lRequest: TJsonObject;
+begin
+  Result := '';
+  lRequest := nil;
+  try
+    try
+      lRequest := TJsonObject.Parse(aRequestText) as TJsonObject;
+      if Assigned(lRequest) and (lRequest.Types['command'] = jdtString) then
+        Result := lRequest.S['command'];
+    except
+      Result := '';
+    end;
+  finally
+    lRequest.Free;
+  end;
+end;
+
+function xeAutomationServeLoopOversizeResponse(const aCommand: string; aBytes: Integer): string;
+var
+  lCommand: string;
+begin
+  lCommand := aCommand;
+  if lCommand = '' then
+    lCommand := 'unknown';
+  Result := Format(
+    '{"ok":false,"command":"%s","error":{"code":"%s","message":"Automation response is %d bytes, ' +
+    'over the %d byte serve limit; narrow the request (limit/offset) or split it",' +
+    '"details":{"bytes":%d,"limit":%d}}}',
+    [lCommand, xeAutomationServeOversizeErrorCode, aBytes, xeAutomationServeResponseLimitBytes,
+     aBytes, xeAutomationServeResponseLimitBytes]
+  );
+end;
+
 procedure xeAutomationServeLoopPollBody;
 var
   lRequestBytes: TBytes;
+  lRequestText: string;
   lResponseText: string;
+  lResponseBytes: TBytes;
 begin
   if not xeAutomationServeActive or xeAutomationServeExitRequested then
     Exit;
@@ -270,8 +330,20 @@ begin
   try
     // Serve mode reuses the host request executor so CLI, call, and daemon paths
     // all share one request/response and error-envelope implementation.
-    lResponseText := xeAutomationExecuteRequestText(TEncoding.UTF8.GetString(lRequestBytes));
-    xeAutomationServeLoopWritePipeBytes(TEncoding.UTF8.GetBytes(lResponseText));
+    lRequestText := TEncoding.UTF8.GetString(lRequestBytes);
+    lResponseText := xeAutomationExecuteRequestText(lRequestText);
+    lResponseBytes := TEncoding.UTF8.GetBytes(lResponseText);
+    if Length(lResponseBytes) > xeAutomationServeResponseLimitBytes then
+      // Never put a truncated frame on the wire: a short reply would deserialize as a
+      // broken daemon to the client. Answer with a deterministic error envelope so the
+      // caller can narrow the request, and keep the listener polling.
+      lResponseBytes := TEncoding.UTF8.GetBytes(
+        xeAutomationServeLoopOversizeResponse(
+          xeAutomationServeLoopRequestCommand(lRequestText),
+          Length(lResponseBytes)
+        )
+      );
+    xeAutomationServeLoopWritePipeBytes(lResponseBytes);
     FlushFileBuffers(xeAutomationServePipeHandle);
     if xeAutomationServeExitRequested then begin
       // session.flush promises that its complete response reaches the pipe before

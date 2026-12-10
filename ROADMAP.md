@@ -1675,3 +1675,49 @@ Impact on later phases:
 - Runtime acceptance must add `.ghost` pending-readback, dirty refusal/no-exit, `force:true` report-only loss acceptance, localization-modified flush exit, and nil-MainForm fallback coverage to the original pending-save/flush matrix.
 - Client wrappers should treat `state_conflict` from `session.flush` as an instruction to call `session.save` first; `force:true` is an explicit destructive override, not the default lifecycle path.
 - Do not repair the `.ghost` defect in Core as part of Issue #6; it is upstream-owned and separately reportable. Keep the automation read side robust even if Core lookup remains unchanged.
+
+## `records.copy_into` record-body copy — contract 0.27 (2026-12-10)
+
+What this round delivered:
+- `records.copy_into` gained the optional boolean argument `copyRecordBody` (default false; echoed in the response). With `true` (and `mode:"override"`, `deepCopy:true`) the target override receives the source record's own member payload through the native record `Assign` seam and then the ChildGroup content is added into that same override. The body copy runs first because a main-record `Assign` releases the target's elements.
+- Master preflight, `overwrite` handling, `editorIdPrefix`/`editorIdSuffix`, request validation and the `dfNoCopyAsOverride` member rule are unchanged; the new argument is rejected as `invalid_request` for `mode:"new"` or `deepCopy:false` before any mutation.
+- Contract source `0.26 -> 0.27`; COMPATIBILITY.md and contract-reference.md carry the additive description.
+- Build: `bds.exe -b xEdit.dproj` on `D:\wt\xedit-dev` (branch `team/xedit-dev/copy-into-record-body`, based on `feat/automation-value-details`) produced LiteDebug/Win64 `Build\xEdit.exe`, 46,791,250 B, SHA-256 `cd1b8d792dcc0e128c6e48efd3fb02697fb4ed68ed492a154941a4a7b2a3eaf0`, `xEdit.err` `Success`.
+
+Previously unknown, now known:
+- The reported defect reproduces on an **existing** target, not on a fresh one. Fresh-target `deepCopy:true` for `WRLD 0000003C` already produced the correct body on this branch (verified by marking a scalar in a source override and re-copying: the marker came through). The broken shape is the shell-then-overwrite workflow: `deepCopy:true, overwrite:true` over a `deepCopy:false` shell used the ChildGroup as the record `Assign` source and left a 10-member record with default payload (`FULL`/`EDID` null, `DefaultClimate`, `Land: -2048`, extra `DATA - Flags: Small World`).
+- `MHDT - Max Height Data` is not carried by any record-level `Assign` into a fresh target (verified cold and after materializing the source). It is a variable-size struct whose row/column count callbacks read `Dimensions`; the element-level `elements.copy_child_to` path does copy it. It is not a `dfNoCopyAsOverride` member, so a WRLD body copy currently misses it and needs the per-member workaround.
+- `Large References` / RNAM stays out by the existing CK-faithful rule (`dfNoCopyAsOverride`), so a Tamriel override cannot be byte-identical to the Dragonborn winner.
+
+Impact on later phases:
+- Scene-data's Classic writer can use `copyRecordBody:true` for the WRLD override and must still copy MHDT with `elements.copy_child_to` until a later slice materializes non-materialized variable-size members before the record copy.
+- Acceptance for this surface is bounded to one Classic SSE record on unsaved in-memory state. FO4/Starfield families, save/reload persistence of the new path, and `mode:"new"` support are not covered.
+
+## `copyRecordBody` — WRLD max-height payload (0.27 follow-up, 2026-12-10)
+
+What this round delivered:
+- `records.copy_into` with `copyRecordBody:true` now also carries `MHDT - Max Height Data` on a WRLD override. Acceptance (Classic SSE stock read, unsaved state, LiteDebug/Win64 56,482,878 B `7A3A165E...1D27A2`): copied `WRLD 0000003C` matches the `Dragonborn.esm` winner member for member except `Large References`/RNAM, with MHDT equal including `Dimensions` and `Cell Heights` (16 members to the winner's 17, `mhdt_equal=true`). Re-copying over the old 10-member shell with `overwrite:true` gives the same faithful result.
+- The member pass resolves each source member by its definition signature and re-assigns it at its member index, so members the record-level `Assign` cannot materialize are still copied; `editorIdPrefix`/`editorIdSuffix` are re-applied afterwards. Response reports `copyRecordBodyMembersCopied` and `copyRecordBodyDiagnostics`.
+
+Previously unknown, now known:
+- The earlier "MHDT is not carried by a record-level Assign" reading was wrong in its cause. Upstream defines the WRLD max-height member with `.IncludeFlag(dfNoCopyAsOverride, not wbIsFallout4)` (`Core/wbDefinitionsCommon.pas`, `wbWorldMaxHeight`), so xEdit deliberately refuses to copy it on an override in TES5/FO76/SF1 while copying it in FO4. The native record pass and `elements.copy_child_to` without an explicit index both honour that flag; copying by member index (index 2 for TES5 WRLD) does carry it, which is how scene-data's manual path got it.
+- A record definition's member list is the reliable iteration surface: `IwbRecordDef.MemberCount/Members` exposes MHDT even though the flag-based skip happens before any element resolution, and `ElementBySignature['MHDT']` resolves the source payload.
+
+Impact on later phases:
+- Callers no longer need a follow-up `elements.copy_child_to` for MHDT; `copyRecordBody:true` is enough for a WRLD override. `Large References`/RNAM still stays out by CK rule.
+- The x64 LiteDebug build is the deployed artifact; serve mode suppresses upstream's "you started the 64bit version" prompt, so x64 is safe for SSE automation but a GUI/manual run on SSE would show it.
+
+## Daemon robustness: bounded replies, no self-termination (0.28, 2026-12-10)
+
+What this round delivered:
+- A response over the serve limit is refused, not truncated: `error.code = "response_too_large"` with `details {bytes, limit}` (limit = 4 MiB pipe buffer − 64 KiB). Contract source `0.27 -> 0.28`.
+- A single failed exchange can no longer take the daemon down. `xeAutomationServeLoopWritePipeBytes` never raises (write failures are connection-local), and `TfrmMain.AutomationServeTimerHandler` logs `Automation serve poll error: …` and keeps polling instead of disabling the listener and arming `tmrShutdown`. Only `session.flush` retires it.
+- Verification with a throwaway `XE_AUTOMATION_SMALL_SERVE_LIMIT` build (limit 1024, never shipped): a 4,804-byte `elements.children` reply returns `response_too_large` (243-byte envelope), the process stays alive, and `system.ping` + `records.get` still answer before a clean `session.flush` exit (`guard-test.json`). Artifact dir: `.dsh/artifacts/xedit-dev-serve-oversize-guard/`.
+
+Previously unknown, now known:
+- The real daemon-side cause of "one big read kills the whole xEdit session" was `RaiseLastOSError` inside the serve timer: a message-mode pipe refuses a message larger than its buffer, the exception escaped into `AutomationServeTimerHandler`, and there `AutomationServeTimer.Enabled := False` + `tmrShutdown.Enabled := True` + `CheckResult := 1` ended the process. The client-side "incomplete or oversized verified pipe reply" was the symptom, not the cause.
+- The reported 4 MB `records.conflict_status` reply does not reproduce with current commands on either Classic or NG Steam data: `Skyrim.esm:0000003C` answers 8,608 bytes with child-group hits capped at 20. Its 11.5 s cost is the 300k-record child-group conflict walk, not serialization. The guard therefore exists for future large payloads (batch reads) rather than for that command alone.
+
+Impact on later phases:
+- Batch/tile commands that can exceed the limit must page (`limit`/`offset`) or carry their own truncation flag; the daemon now answers deterministically when they do not.
+- Clients should key on `response_too_large` (dsh-integration's MCP side maps it to `reply_too_large{bytes,limit}`).
