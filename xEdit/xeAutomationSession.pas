@@ -14,6 +14,10 @@ uses
   xeAutomationTypes;
 
 var
+  // Whether the loader built the reverse-reference table. Reported by system.capabilities so a
+  // client can tell a fast lazy-references daemon from a fully built one.
+  xeAutomationReferencesBuilt: Boolean = False;
+  xeAutomationReferencesRequested: Boolean = False;
   xeAutomationMode: TxeAutomationMode = xamNone;
   xeAutomationCliRequestedRaw: Boolean;
   xeAutomationServeRequestedRaw: Boolean;

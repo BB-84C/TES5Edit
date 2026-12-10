@@ -888,6 +888,81 @@ records return an explicitly empty `parents: []` when requested. If
 - `ordering: "nearest-first"`
 - `relationKey: "parents"`
 
+## 0.35 — light radius on references, on-demand reference build
+
+Two additive changes; neither alters an existing reply.
+
+**`cell.references` gains an optional `includeLightRadius`** (boolean). When true, every reference whose
+base is a `LIGH` record also carries its own `XRDS - Radius`:
+
+```json
+"lightRadius": {"present": true, "value": -260.991913, "unit": "native BU"}
+```
+
+`XRDS` is a float subrecord on the *reference*, not on the light base record, so the value is the
+per-reference override radius. It is stored negated in the file (the engine treats the sign specially);
+consumers should use `abs(value)` and must not assume it equals the base record's `DATA` radius — a
+non-zero `XRDS` is what makes the override effective. Without the flag the reply is byte-identical to
+0.34, and non-`LIGH` rows never get the field. An unknown or non-boolean value is rejected with
+`invalid_request`.
+
+**`system.build_references`** builds the reverse-reference table inside a running daemon, so a session
+that started lazy (0.34 default) can gain `records.referenced_by` without restarting and without losing
+in-memory edits:
+
+```json
+{"command": "system.build_references", "args": {}}
+→ {"built": true, "alreadyBuilt": false, "filesBuilt": 5, "elapsedMs": 81922, "referencesBuilt": true}
+```
+
+It is **synchronous and blocking**: xEdit's builder is not thread safe and must not run while the serve
+loop touches records, so the whole session is unavailable for the duration. Measured: 87 s on TES5
+1.5.97 with the five official masters, and 621 s (10.4 min) on Starfield 1.16.244 with the ten stock
+plugins loaded. Clients need a per-call timeout
+above that. Calling it again when the table already exists returns `alreadyBuilt: true` immediately.
+`system.capabilities` advertises `supports.buildReferencesCommand`.
+
+## 0.34 — lazy reverse references by default
+
+Automation serve no longer builds xEdit's reverse-reference table during load. It was the dominant
+share of cold start and most commands never touch it: measured on the shipped x64 binary, pipe
+readiness drops from 78 s to 12 s (TES5), 182 s to 13 s (FO4) and 665–820 s to 35 s (Starfield).
+
+- Launch: `-buildrefs` restores the eager build; `-nobuildrefs` still forces lazy; neither given means
+  lazy. A caller that needs the table relaunches with `buildRefs:true` through `xedit_start`.
+- `system.capabilities` now reports `referencesBuilt` / `referencesRequested` and
+  `supports.buildRefsOption: true`, so a client can tell a lazy session from an eager one.
+- Commands that need the table answer `references_not_built` (with `details.hint` and
+  `details.affectedCommand`) instead of returning an empty list that looks like "no referrers".
+  Currently gated: `records.referenced_by`. Everything else — `records.list/get`,
+  `records.conflict_status`, `cell.references`, `terrain.land_layers`, `elements.*`, files and jobs —
+  works unchanged; the three plugin-analysis entry points that call `BuildOrLoadRef` themselves build
+  the table on demand.
+
+Cold-start measurements (x64, pipeline ready, stock read-only data):
+
+| game (x64, stock read-only data) | lazy (default) | `-buildrefs` |
+|---|---|---|
+| TES5 classic 1.5.97 | **11.3 s** | 80.5 s |
+| TES5 NG 1.7.104 | **11.3 s** | 76.7 s |
+| FO4 1.10.163 | **10.8 s** | 130.9 s |
+| Starfield 1.16.244 | **36.3 s** | 665–820 s |
+
+## 0.33 — rotation unit is declared in the reply
+
+`cell.references` has always reported `rotation` in **degrees** (xEdit's angle type converts the
+stored radians on read), but a consumer had to know that from prose. Every reply now states it:
+
+- top level: `"rotationUnit": "degrees"` — applies to every `references[].rotation`;
+- per vector: `"rotation": {"x":0.0,"y":0.0,"z":205.7715,"present":true,"unit":"degrees"}`.
+
+Values are unchanged, so an existing consumer that already converts degrees to radians keeps working;
+it just no longer has to guess. Do not convert twice — one `deg2rad` per rotation, at the point where
+the scene package is built.
+
+Other commands were audited: `terrain.land_layers` exposes no angle (LAND layers, VTXT opacity and
+VHGT heights are scalars), and no other automation command emits a rotation.
+
 ## 0.32 — grid mode merges every CELL of a grid
 
 Starfield stores one exterior grid coordinate across more than one CELL record (its persistent and
@@ -1003,9 +1078,11 @@ Load-bearing properties:
    `Architecture\Farmhouse\Interior\FarmIntInnWall01.nif` with author casing; `modelLogical`
    prefixes `meshes/`, lower-cases it and uses forward slashes so asset resolvers can consume it
    directly. Both are empty strings when the base has no model.
-3. **Transforms are the raw DATA values.** `position`/`rotation` are the REFR DATA floats exactly
-   as stored (rotation in radians, no conversion to degrees); `present` reports whether the
-   sub-structure existed at all. Denormal residues below 1e-3 are clamped to 0 so the emitted JSON
+3. **Transforms are what xEdit exposes.** `position` numbers are scene units, `rotation` numbers are
+   **degrees** — `TwbFloatAngle` (`wbFloatAngle`) converts the stored radians to degrees in
+   `NativeValue`, and the daemon deliberately does not convert back, so consumers get the same numbers
+   xEdit shows in its UI (e.g. `z: 205.7715`). Do not multiply by `180/pi` again. `present` reports
+   whether the sub-structure existed at all. Denormal residues below 1e-3 are clamped to 0 so the emitted JSON
    never needs exponent notation (see the note below).
 4. **Flags are separate booleans.** `initiallyDisabled` is the record's Initially Disabled flag and
    `deleted` its Deleted flag; `XLKR` is emitted as `xlkr` when the game has it (FO4/Starfield).
@@ -1020,6 +1097,10 @@ and Starfield interior cells are verified in the same run.
 
 Failure codes: `invalid_request` (bad args, non-CELL record without grid, non-WRLD with grid,
 inverted paging), `record_not_found` (the addressed record or the grid cell does not resolve).
+
+Unit note (2026-12-10): an earlier revision of this section said rotation was in radians. That was
+wrong — the values are degrees, as xEdit's angle type exposes them. Behaviour is unchanged; only the
+documentation was corrected, and no contract version bump was needed for a text fix.
 
 ## `terrain.land_layers` — batch LAND reads (0.29)
 

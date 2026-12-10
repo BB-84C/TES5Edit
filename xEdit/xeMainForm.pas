@@ -22235,6 +22235,7 @@ begin
           end;
         end;
 
+        xeAutomationReferencesBuilt := wbBuildRefs;
         if wbBuildRefs then begin
           _LoaderProgressAction := 'building references';
           {$IFDEF USE_PARALLEL_BUILD_REFS}

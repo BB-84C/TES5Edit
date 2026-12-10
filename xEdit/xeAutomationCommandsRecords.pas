@@ -27,6 +27,7 @@ uses
   wbDefinitionsSignatures,
   wbImplementation,
   xeAutomationErrors,
+  xeAutomationSession,
   xeAutomationMutationPolicy,
   xeAutomationReadSetMeasurement,
   xeAutomationRegistry,
@@ -786,6 +787,10 @@ end;
 
 function xeAutomationRecordsReferencedBy(const AArgs: TJsonObject): TJsonObject;
 begin
+  // Without the reverse-reference table ReferencedByCount is always 0, so answering would look like
+  // "no referrers" instead of "not built"; fail with the relaunch hint instead.
+  if not xeAutomationReferencesBuilt then
+    raise xeAutomationReferencesNotBuilt('records.referenced_by');
   Result := xeAutomationNewListedRecordHitsResponse(
     xeAutomationCollectReferencedByRecords(
       xeAutomationRequireRootRecord(AArgs),
