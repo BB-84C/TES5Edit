@@ -1675,3 +1675,20 @@ Impact on later phases:
 - Runtime acceptance must add `.ghost` pending-readback, dirty refusal/no-exit, `force:true` report-only loss acceptance, localization-modified flush exit, and nil-MainForm fallback coverage to the original pending-save/flush matrix.
 - Client wrappers should treat `state_conflict` from `session.flush` as an instruction to call `session.save` first; `force:true` is an explicit destructive override, not the default lifecycle path.
 - Do not repair the `.ghost` defect in Core as part of Issue #6; it is upstream-owned and separately reportable. Keep the automation read side robust even if Core lookup remains unchanged.
+
+## `records.copy_into` record-body copy — contract 0.27 (2026-12-10)
+
+What this round delivered:
+- `records.copy_into` gained the optional boolean argument `copyRecordBody` (default false; echoed in the response). With `true` (and `mode:"override"`, `deepCopy:true`) the target override receives the source record's own member payload through the native record `Assign` seam and then the ChildGroup content is added into that same override. The body copy runs first because a main-record `Assign` releases the target's elements.
+- Master preflight, `overwrite` handling, `editorIdPrefix`/`editorIdSuffix`, request validation and the `dfNoCopyAsOverride` member rule are unchanged; the new argument is rejected as `invalid_request` for `mode:"new"` or `deepCopy:false` before any mutation.
+- Contract source `0.26 -> 0.27`; COMPATIBILITY.md and contract-reference.md carry the additive description.
+- Build: `bds.exe -b xEdit.dproj` on `D:\wt\xedit-dev` (branch `team/xedit-dev/copy-into-record-body`, based on `feat/automation-value-details`) produced LiteDebug/Win64 `Build\xEdit.exe`, 46,791,250 B, SHA-256 `cd1b8d792dcc0e128c6e48efd3fb02697fb4ed68ed492a154941a4a7b2a3eaf0`, `xEdit.err` `Success`.
+
+Previously unknown, now known:
+- The reported defect reproduces on an **existing** target, not on a fresh one. Fresh-target `deepCopy:true` for `WRLD 0000003C` already produced the correct body on this branch (verified by marking a scalar in a source override and re-copying: the marker came through). The broken shape is the shell-then-overwrite workflow: `deepCopy:true, overwrite:true` over a `deepCopy:false` shell used the ChildGroup as the record `Assign` source and left a 10-member record with default payload (`FULL`/`EDID` null, `DefaultClimate`, `Land: -2048`, extra `DATA - Flags: Small World`).
+- `MHDT - Max Height Data` is not carried by any record-level `Assign` into a fresh target (verified cold and after materializing the source). It is a variable-size struct whose row/column count callbacks read `Dimensions`; the element-level `elements.copy_child_to` path does copy it. It is not a `dfNoCopyAsOverride` member, so a WRLD body copy currently misses it and needs the per-member workaround.
+- `Large References` / RNAM stays out by the existing CK-faithful rule (`dfNoCopyAsOverride`), so a Tamriel override cannot be byte-identical to the Dragonborn winner.
+
+Impact on later phases:
+- Scene-data's Classic writer can use `copyRecordBody:true` for the WRLD override and must still copy MHDT with `elements.copy_child_to` until a later slice materializes non-materialized variable-size members before the record copy.
+- Acceptance for this surface is bounded to one Classic SSE record on unsaved in-memory state. FO4/Starfield families, save/reload persistence of the new path, and `mode:"new"` support are not covered.

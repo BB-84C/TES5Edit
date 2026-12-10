@@ -17,7 +17,7 @@ This subsystem makes promises along these axes; each axis has its own compatibil
 
 Historical runtime baseline: **0.23** (accepted lifecycle readback, flush, and script-safety closeout).
 
-Current source/runtime diagnostics: **0.26 DEVELOPMENT**. `records.get` retains
+Current source/runtime diagnostics: **0.27 DEVELOPMENT**. `records.get` retains
 `includeReadSetMeasurement:false` by default, strict opt-in options and a
 measurement-only result. Existing omitted/false behavior remains unchanged.
 True requires ten explicit budgets and six relative DATA paths, returns no full
@@ -36,10 +36,20 @@ OwnedBytes, encoding and heap; completeness and omitted-event counts remain
 explicit. Neither the original netstrings-v1 byte stream nor its hashes change.
 The full response-envelope budget still covers added diagnostic JSON.
 
-The bundled MCP digest may expect 0.23 while the daemon reports 0.26. These are
+The bundled MCP digest may expect 0.23 while the daemon reports 0.27. These are
 different version surfaces; clients must inspect daemon capabilities. No new
 verb, SDK GUID, save/flush contract, jobs membership or published release rN is
 implied by this extension.
+
+0.27 adds the optional boolean `records.copy_into` argument `copyRecordBody`
+(default false, so every existing request keeps its current result). True is
+accepted only for `mode:"override"` with `deepCopy:true`; either other
+combination is `invalid_request` before any copy. With it, a record that owns an
+`IwbMainRecord.ChildGroup` gets its own member payload copied through the native
+record `Assign` seam and then the child group added into the same override,
+instead of only the child-group content. The existing `dfNoCopyAsOverride`
+member rule is unchanged, and the response echoes `copyRecordBody`. Clients must
+not infer it from `supports`; send it explicitly and inspect the echo.
 
 Acceptance is bounded to the observed Starfield Win64 session and its 188-file
 population, with field, resource-window and lifecycle exclusions. It is not

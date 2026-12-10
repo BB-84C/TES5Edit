@@ -8,6 +8,10 @@ and must not be counted as acceptance evidence.
 ## Versioning
 
 - Historical runtime baseline: `contractVersion: "0.23"`, accepted on the FO4 MO2-backed harness.
+- Current source declares `contractVersion: "0.27"`. 0.27 adds the optional
+  `records.copy_into` argument `copyRecordBody` (see
+  [`records.copy_into` record-body copy (0.27)](#recordscopy_into-record-body-copy-027));
+  the 0.26 read-set diagnostics extension below is unchanged.
 - Current source and bounded Starfield Win64 live diagnostics declare
   `contractVersion: "0.26"`. The 0.25 `records.get.includeReadSetMeasurement`
   surface is extended with optional owned rejection summaries. Measurement and
@@ -118,6 +122,43 @@ identify one:
 
 Other nil-copy failures keep the existing generic message:
 `Automation records.copy_into could not identify the copied main record`.
+
+## `records.copy_into` record-body copy (0.27)
+
+Optional boolean `copyRecordBody`, default `false`. Existing requests are
+unchanged. Accepted only with `mode:"override"` and `deepCopy:true`; `mode:"new"`
+or `deepCopy:false` with `true` is `invalid_request` before any mutation:
+
+- `Automation records.copy_into copyRecordBody requires deepCopy`
+- `Automation records.copy_into copyRecordBody is only supported for override mode`
+
+With `true`, the record's own member payload is copied through the native record
+`Assign` seam and the child group is then added into the same override, instead of
+copying only ChildGroup-owned content. Two properties are load-bearing:
+
+1. The body copy runs **before** the child-group copy. A main-record `Assign`
+   releases the target's elements, so a child-group copy that ran first would be
+   dropped again.
+2. `dfNoCopyAsOverride` members keep their existing rule and stay out of the
+   override (for TES5 WRLD that is `Large References` / RNAM, matching CK).
+
+Response adds `copyRecordBody` next to `deepCopy`; the copy result otherwise keeps
+its shape (`mode`, `overwrite`, `overwroteExisting`, `source`, `target`, `locator`,
+`masters`, `record`). `records.copy_into` copy sources are still exactly the
+`file`+`formId` given by the caller, never an implicit winner lookup.
+
+Bounded game-level acceptance (2026-12-10, Classic SSE stock read, unsaved state):
+copying `WRLD 0000003C` (winner `Dragonborn.esm`) matches the winner member for
+member except `Large References` (RNAM, by design) and `MHDT - Max Height Data`.
+MHDT is a residual native limitation, not a `dfNoCopyAsOverride` rule: the member
+is a variable-size struct whose row/column counts are callbacks over
+`Dimensions`, and it is not carried by a record-level `Assign` into a fresh
+target. Workaround until a later slice: copy that member with
+`elements.copy_child_to` after the record copy. Re-copying over an **existing**
+shell (`overwrite:true`) is where the pre-existing path was demonstrably wrong: it
+produced a 10-member record with default payload (`FULL`/`EDID` null,
+`DefaultClimate`, `Land: -2048`) while `copyRecordBody:true` produced the faithful
+15-member body plus the child group.
 
 ## Element Mutation Verbs (0.11)
 

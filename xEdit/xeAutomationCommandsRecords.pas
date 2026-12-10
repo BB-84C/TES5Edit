@@ -1091,6 +1091,7 @@ var
   lMode: string;
   lAsNew: Boolean;
   lDeepCopy: Boolean;
+  lCopyRecordBody: Boolean;
   lNativeDeepCopy: Boolean;
   lOverwrite: Boolean;
   lAddRequiredMasters: Boolean;
@@ -1124,10 +1125,22 @@ begin
     raise xeAutomationInvalidRequest(Format('Automation records.copy_into mode "%s" is not supported', [lMode]));
 
   lDeepCopy := xeAutomationReadBooleanArgDefault(AArgs, 'deepCopy', False);
+  lCopyRecordBody := xeAutomationReadBooleanArgDefault(AArgs, 'copyRecordBody', False);
   lOverwrite := xeAutomationReadBooleanArgDefault(AArgs, 'overwrite', False);
   lAddRequiredMasters := xeAutomationReadBooleanArgDefault(AArgs, 'addRequiredMasters', True);
   if lAsNew and lOverwrite then
     raise xeAutomationInvalidRequest('Automation records.copy_into overwrite is only supported for override mode');
+  if lCopyRecordBody then begin
+    // The record-body path is override-only: copy-as-new derives one fresh FormID per
+    // native copy call, so a body copy followed by a child-group copy would land in two
+    // different records instead of one complete new record.
+    if lAsNew then
+      raise xeAutomationInvalidRequest('Automation records.copy_into copyRecordBody is only supported for override mode');
+    // The body copy is a native deep copy by definition; accepting deepCopy=false would
+    // silently produce the default shell this argument exists to avoid.
+    if not lDeepCopy then
+      raise xeAutomationInvalidRequest('Automation records.copy_into copyRecordBody requires deepCopy');
+  end;
 
   lEditorIDPrefix := xeAutomationReadStringArg(AArgs, 'editorIdPrefix');
   lEditorIDSuffix := xeAutomationReadStringArg(AArgs, 'editorIdSuffix');
@@ -1175,22 +1188,58 @@ begin
     // dependencies present first, so later copy failures may leave audited master-list
     // changes, while addRequiredMasters=false still fails before hidden master edits.
     lCopySource := lSourceRecord;
-    if lNativeDeepCopy and Assigned(lSourceRecord.ChildGroup) then
+    if not lCopyRecordBody and lNativeDeepCopy and Assigned(lSourceRecord.ChildGroup) then
       lCopySource := lSourceRecord.ChildGroup;
 
     try
-      lCopiedElement := wbCopyElementToFile(
-        lCopySource,
-        lTargetFile,
-        lAsNew,
-        lNativeDeepCopy,
-        '',
-        '',
-        lEditorIDPrefix,
-        lEditorIDSuffix,
-        lOverwrite
-      );
-      lCopiedRecord := xeAutomationIdentifyCopiedMainRecord(lCopiedElement, lCopySource, lSourceRecord, lTargetFile, lAsNew);
+      if lCopyRecordBody then begin
+        // The default deep-copy seam substitutes the child group as the copy source for
+        // records that own one, so only ChildGroup-owned content lands and the record body
+        // stays a default shell. Copy the record itself first (this is the native
+        // Result.Assign(wbAssignThis, source) path, which keeps dfNoCopyAsOverride members
+        // out) and then add the child group into that same override. The order is load
+        // bearing: a main-record Assign releases the target's elements, so a child-group
+        // copy that ran first would be dropped again.
+        lCopiedElement := wbCopyElementToFile(
+          lSourceRecord,
+          lTargetFile,
+          False,
+          True,
+          '',
+          '',
+          lEditorIDPrefix,
+          lEditorIDSuffix,
+          lOverwrite
+        );
+        lCopiedRecord := xeAutomationIdentifyCopiedMainRecord(lCopiedElement, lSourceRecord, lSourceRecord, lTargetFile, False);
+        if Assigned(lSourceRecord.ChildGroup) then begin
+          lCopiedElement := wbCopyElementToFile(
+            lSourceRecord.ChildGroup,
+            lTargetFile,
+            False,
+            True,
+            '',
+            '',
+            lEditorIDPrefix,
+            lEditorIDSuffix,
+            lOverwrite
+          );
+          lCopiedRecord := xeAutomationIdentifyCopiedMainRecord(lCopiedElement, lSourceRecord.ChildGroup, lSourceRecord, lTargetFile, False);
+        end;
+      end else begin
+        lCopiedElement := wbCopyElementToFile(
+          lCopySource,
+          lTargetFile,
+          lAsNew,
+          lNativeDeepCopy,
+          '',
+          '',
+          lEditorIDPrefix,
+          lEditorIDSuffix,
+          lOverwrite
+        );
+        lCopiedRecord := xeAutomationIdentifyCopiedMainRecord(lCopiedElement, lCopySource, lSourceRecord, lTargetFile, lAsNew);
+      end;
     except
       on E: ExeAutomationError do
         raise;
@@ -1204,6 +1253,7 @@ begin
       Result.B['dirty'] := lTargetFile.Modified;
       Result.S['mode'] := lMode;
       Result.B['deepCopy'] := lDeepCopy;
+      Result.B['copyRecordBody'] := lCopyRecordBody;
       Result.B['overwrite'] := lOverwrite;
       Result.B['overwroteExisting'] := lOverwroteExisting;
       Result.O['source'].S['file'] := lSourceLocator.FileName;
