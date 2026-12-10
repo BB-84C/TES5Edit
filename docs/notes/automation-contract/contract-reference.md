@@ -916,8 +916,9 @@ in-memory edits:
 ```
 
 It is **synchronous and blocking**: xEdit's builder is not thread safe and must not run while the serve
-loop touches records, so the whole session is unavailable for the duration (measured: 82 s on TES5
-1.5.97 with the five official masters; expect ~10 minutes on Starfield). Clients need a per-call timeout
+loop touches records, so the whole session is unavailable for the duration. Measured: 87 s on TES5
+1.5.97 with the five official masters, and 621 s (10.4 min) on Starfield 1.16.244 with the ten stock
+plugins loaded. Clients need a per-call timeout
 above that. Calling it again when the table already exists returns `alreadyBuilt: true` immediately.
 `system.capabilities` advertises `supports.buildReferencesCommand`.
 
@@ -940,10 +941,12 @@ readiness drops from 78 s to 12 s (TES5), 182 s to 13 s (FO4) and 665–820 s to
 
 Cold-start measurements (x64, pipeline ready, stock read-only data):
 
-| game | lazy (default) | `-buildrefs` |
+| game (x64, stock read-only data) | lazy (default) | `-buildrefs` |
 |---|---|---|
-| TES5 NG 1.7.104 | **11.5 s** | 76.7 s |
-| Starfield 1.16 | **35.3 s** | 665–820 s |
+| TES5 classic 1.5.97 | **11.3 s** | 80.5 s |
+| TES5 NG 1.7.104 | **11.3 s** | 76.7 s |
+| FO4 1.10.163 | **10.8 s** | 130.9 s |
+| Starfield 1.16.244 | **36.3 s** | 665–820 s |
 
 ## 0.33 — rotation unit is declared in the reply
 

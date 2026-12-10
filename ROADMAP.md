@@ -1715,8 +1715,8 @@ rows only, reports the reference's own `XRDS - Radius` (`{"present":true,"value"
 to read that float, and the value is stored negated so they also needed the sign convention.
 
 `system.build_references` closes the gap 0.34 opened: a lazy session can now build the reverse-reference
-table in place (82 s on TES5 with five masters) and use `records.referenced_by` afterwards, without
-restarting and losing in-memory edits. It is synchronous on purpose — xEdit's builder is not thread safe,
+table in place (87 s on TES5 with five masters, 621 s on Starfield with the ten stock plugins) and use
+`records.referenced_by` afterwards, without restarting and losing in-memory edits. It is synchronous on purpose — xEdit's builder is not thread safe,
 and a serve-loop race here would corrupt the sessions the daemon exists to protect.
 
 ## Lazy reverse references: cold start (contract 0.34, 2026-12-10)
