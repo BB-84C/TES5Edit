@@ -89,6 +89,7 @@ type
   end;
 
 function xeAutomationNewError(const aCode, aMessage: string; const aDetails: TJsonObject = nil): ExeAutomationError;
+function xeAutomationReferencesNotBuilt(const aCommand: string): ExeAutomationError;
 function xeAutomationInvalidRequest(const aMessage: string): ExeAutomationError;
 function xeAutomationUnknownCommand(const aCommand: string): ExeAutomationError;
 function xeAutomationInvalidTarget(const aMessage: string): ExeAutomationError;
@@ -133,6 +134,21 @@ end;
 function xeAutomationNewError(const aCode, aMessage: string; const aDetails: TJsonObject): ExeAutomationError;
 begin
   Result := ExeAutomationError.Create(aCode, aMessage, aDetails);
+end;
+
+function xeAutomationReferencesNotBuilt(const aCommand: string): ExeAutomationError;
+var
+  lDetails: TJsonObject;
+begin
+  // Reverse references are not built by default (startup cost); say so explicitly instead of
+  // returning an empty list that looks like "this record has no referrers".
+  lDetails := TJsonObject.Create;
+  lDetails.S['hint'] := 'Relaunch the daemon with buildRefs:true (xedit_start) or -buildrefs.';
+  lDetails.S['affectedCommand'] := aCommand;
+  Result := xeAutomationNewError('references_not_built',
+    Format('Automation %s needs the reverse-reference table, which this daemon did not build at ' +
+           'startup. Relaunch with buildRefs:true (xedit_start) or -buildrefs.', [aCommand]),
+    lDetails);
 end;
 
 function xeAutomationInvalidRequest(const aMessage: string): ExeAutomationError;

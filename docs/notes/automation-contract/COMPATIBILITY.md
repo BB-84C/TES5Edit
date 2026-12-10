@@ -428,6 +428,13 @@ and no version bump.
 inside each rotation vector. Values are unchanged; the field only removes the ambiguity that made one
 consumer convert twice and another not at all. No other command emits an angle.
 
+## 0.34 — lazy reverse references
+
+Behavioural: automation serve starts without the reverse-reference table (much faster cold start) and
+`records.referenced_by` fails with `references_not_built` until the session is relaunched with
+`buildRefs:true` / `-buildrefs`. Every other command behaves as before; `system.capabilities` gains
+`referencesBuilt`, `referencesRequested` and `supports.buildRefsOption`.
+
 ## What stays additive
 
 - New fields under `supports.*` subtrees.

@@ -1707,6 +1707,25 @@ Impact on later phases:
 - Callers no longer need a follow-up `elements.copy_child_to` for MHDT; `copyRecordBody:true` is enough for a WRLD override. `Large References`/RNAM still stays out by CK rule.
 - The x64 LiteDebug build is the deployed artifact; serve mode suppresses upstream's "you started the 64bit version" prompt, so x64 is safe for SSE automation but a GUI/manual run on SSE would show it.
 
+## Lazy reverse references: cold start (contract 0.34, 2026-12-10)
+
+Cold start was the worst first impression a new session had: 110 s for TES5, 7–11 minutes for
+Starfield. xEdit builds the reverse-reference table during load, and that build is the dominant cost
+while most automation reads never touch it.
+
+Automation serve now starts without it. Measured on the shipped x64 binary (pipe readiness, stock
+read-only data): TES5 NG **11.5 s** (was 76.7 s), Starfield **35.3 s** (was 665–820 s), and in the
+32-bit matrix used for tuning TES5 classic 12.1 s vs 77.5 s and FO4 12.8 s vs 182 s. `-buildrefs`
+restores the eager build; `system.capabilities` reports `referencesBuilt` and
+`supports.buildRefsOption`; `records.referenced_by` answers `references_not_built` with a relaunch hint
+instead of an empty list that reads like "no referrers".
+
+Two traps paid for in this slice: a 32-bit build of SF1Edit shows a task dialog instead of a pipe for
+Starfield (the "needs x86-64" gate), which looked like a lazy-references regression for three
+measurement rounds — always check `SizeOf(Pointer)` before believing an emulator-style stall; and
+`maxRefs`-style shared slots mean the DA measurements must be attributed to the exact binary
+(32- vs 64-bit) they came from.
+
 ## Rotation unit declared (contract 0.33, 2026-12-10)
 
 `cell.references` reported `rotation` in degrees but the contract text said radians, and consumers

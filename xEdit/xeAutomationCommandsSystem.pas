@@ -31,7 +31,8 @@ uses
   xeAutomationJobs,
   xeAutomationValueDetails,
   xeAutomationReadSetMeasurement,
-  xeAutomationRegistry;
+  xeAutomationRegistry,
+  xeAutomationSession;
 
 const
   xeAutomationFinalJobKinds: array[0..9] of string = (
@@ -154,7 +155,7 @@ begin
   Result := TJsonObject.Create;
   // Additive development contract, not a release revision. Clients must check
   // the measurement capability AND result marker; ordinary records.get is not it.
-  Result.S['contractVersion'] := '0.33';
+  Result.S['contractVersion'] := '0.34';
   xeAutomationWriteValueDetailsCapabilities(Result.O['supports'].O['elementValueDetails']);
   xeWriteReadSetMeasurementCapabilities(Result.O['supports'].O['readSetMeasurement']);
   if wbGameMode = gmSSE then
@@ -172,6 +173,9 @@ begin
   for lCommandName in lCommandNames do
     lCommands.Add(lCommandName);
 
+  Result.O['supports'].B['buildRefsOption'] := True;
+  Result.B['referencesBuilt'] := xeAutomationReferencesBuilt;
+  Result.B['referencesRequested'] := xeAutomationReferencesRequested;
   Result.O['supports'].B['oneShot'] := True;
   Result.O['supports'].B['daemon'] := True;
   Result.O['supports'].B['pendingSaveReadback'] := True;

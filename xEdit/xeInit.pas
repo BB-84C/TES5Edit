@@ -1582,6 +1582,21 @@ begin
   if FindCmdLineSwitch('nobuildrefs') then
     wbBuildRefs := False;
 
+  // Automation serve builds the reverse-reference table only on request: it is the single largest
+  // share of cold start (Starfield: minutes) and most read commands do not need it. -buildrefs
+  // restores the full build; commands that do need it fail with references_not_built instead of
+  // answering from an empty table.
+  if xeAutomationMode = xamServe then begin
+    // Lazy references by default: building the reverse-reference table is the dominant share of
+    // cold start (measured: TES5 12s vs 78s, FO4 13s vs 182s, Starfield 38s vs 11min+).
+    // -buildrefs restores the eager build for commands that need the table.
+    xeAutomationReferencesRequested := FindCmdLineSwitch('buildrefs');
+    if FindCmdLineSwitch('nobuildrefs') then
+      wbBuildRefs := False
+    else
+      wbBuildRefs := xeAutomationReferencesRequested;
+  end;
+
   if FindCmdLineSwitch('fixuppgrd') then
     wbFixupPGRD := True;
 

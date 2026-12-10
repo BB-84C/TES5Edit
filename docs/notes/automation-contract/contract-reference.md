@@ -888,6 +888,30 @@ records return an explicitly empty `parents: []` when requested. If
 - `ordering: "nearest-first"`
 - `relationKey: "parents"`
 
+## 0.34 — lazy reverse references by default
+
+Automation serve no longer builds xEdit's reverse-reference table during load. It was the dominant
+share of cold start and most commands never touch it: measured on the shipped x64 binary, pipe
+readiness drops from 78 s to 12 s (TES5), 182 s to 13 s (FO4) and 665–820 s to 35 s (Starfield).
+
+- Launch: `-buildrefs` restores the eager build; `-nobuildrefs` still forces lazy; neither given means
+  lazy. A caller that needs the table relaunches with `buildRefs:true` through `xedit_start`.
+- `system.capabilities` now reports `referencesBuilt` / `referencesRequested` and
+  `supports.buildRefsOption: true`, so a client can tell a lazy session from an eager one.
+- Commands that need the table answer `references_not_built` (with `details.hint` and
+  `details.affectedCommand`) instead of returning an empty list that looks like "no referrers".
+  Currently gated: `records.referenced_by`. Everything else — `records.list/get`,
+  `records.conflict_status`, `cell.references`, `terrain.land_layers`, `elements.*`, files and jobs —
+  works unchanged; the three plugin-analysis entry points that call `BuildOrLoadRef` themselves build
+  the table on demand.
+
+Cold-start measurements (x64, pipeline ready, stock read-only data):
+
+| game | lazy (default) | `-buildrefs` |
+|---|---|---|
+| TES5 NG 1.7.104 | **11.5 s** | 76.7 s |
+| Starfield 1.16 | **35.3 s** | 665–820 s |
+
 ## 0.33 — rotation unit is declared in the reply
 
 `cell.references` has always reported `rotation` in **degrees** (xEdit's angle type converts the
