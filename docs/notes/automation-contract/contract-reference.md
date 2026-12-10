@@ -888,6 +888,85 @@ records return an explicitly empty `parents: []` when requested. If
 - `ordering: "nearest-first"`
 - `relationKey: "parents"`
 
+## `terrain.land_layers` — batch LAND reads (0.29)
+
+Read-only batch read of landscape records for an inclusive exterior cell grid of a worldspace.
+The consumer is the independent scene renderer, which needs per-cell terrain layer tables to
+blend near terrain instead of drawing a single flat texture.
+
+Request:
+
+```json
+{"command":"terrain.land_layers","args":{
+  "file":"Fallout4.esm",
+  "formId":"0000003C",
+  "gridMin":[7,7],
+  "gridMax":[8,7],
+  "includeHeight":true,
+  "alpha":"hex",
+  "alphaLimit":1089,
+  "maxCells":16}}
+```
+
+- `file` + `formId` address the WRLD record exactly as `records.get` does; the signature must be `WRLD`.
+- `gridMin` / `gridMax` are inclusive `[x, y]` integer cell coordinates; `min` must not exceed `max`.
+- `maxCells` (default 16, cap 64) is a hard budget: a range that needs more cells is rejected with
+  `invalid_request` instead of being silently truncated.
+- `alpha` selects the VTXT payload shape: `hex` (default) returns the stored bytes verbatim as an
+  upper-case hex string, `decoded` returns `{position, opacity}` numbers, `none` returns counts only.
+- `alphaLimit` caps decoded entries per layer (default 1089).
+- `includeHeight` adds the VHGT payload.
+
+Response `result`:
+
+```json
+{"worldspace":{"file":"Fallout4.esm","formId":"0000003C","editorId":"Commonwealth"},
+ "gridRange":{"min":[7,7],"max":[8,7]},
+ "limits":{"maxCells":16,"requestedCells":2},
+ "alphaMode":"hex",
+ "cellCount":2,"missingCount":0,"truncated":false,
+ "cells":[{"grid":[7,7],
+   "cell":{"file":"Fallout4.esm","formId":"0000xxxx","editorId":"..."},
+   "locator":{"file":"Fallout4.esm","formId":"...","path":""},
+   "object":{"...standard record summary..."},
+   "flags":{"raw":4,"hasNormals":false,"hasColors":false,"hasLayers":true},
+   "layerCount":21,
+   "layers":[{"layerIndex":0,"kind":"base",
+              "texture":{"formId":"00021336","signature":"LTEX","editorId":"LDirtGravel01"},
+              "quadrant":0,"quadrantName":"Bottom Left","layer":-1},
+             {"layerIndex":1,"kind":"alpha",
+              "texture":{"formId":"000AB07D","signature":"LTEX","editorId":"LCWDefault01Grass01"},
+              "quadrant":0,"quadrantName":"Bottom Left","layer":0}],
+   "alpha":[{"layerIndex":1,"count":129,"entryBytes":8,"emitted":129,
+             "layout":"u16 position, 2 unused bytes, f32 opacity (little endian)",
+             "hex":"01002D008A89093F..."}],
+   "height":{"layout":"f32 offset, 1089 signed bytes, 3 unused bytes (little endian)",
+             "rawHex":"0000AA420002...","byteCount":1096}}],
+ "missing":[]}
+```
+
+Load-bearing properties:
+
+1. **Layer order is the record order.** `layers[i].layerIndex` is the position in the LAND
+   `Layers` array; `kind` is `base` for BTXT and `alpha` for ATXT. `quadrant` is 0..3
+   (`Bottom Left`, `Bottom Right`, `Top Left`, `Top Right`), `layer` is the engine layer slot
+   (-1 on base layers). `texture` carries the LTEX FormID plus its signature and editor id.
+2. **Alpha payloads are byte-exact.** VTXT entries are 8 native bytes (`u16 position`,
+   2 unused bytes, `f32 opacity`), and `position` is the 33x33 vertex index inside the quadrant.
+   `hex` mode returns the stored bytes unchanged, so consumers decode exactly what xEdit shows;
+   `count` differs per layer because FO4 only stores the entries that carry an alpha.
+3. **VHGT arrives as raw bytes under simple records.** The automation daemon runs in simple-record
+   mode, so the height map is one 1096-byte payload (f32 offset, 1089 signed vertex bytes,
+   3 unused) instead of a 33x33 nested array; `rawHex` + `byteCount` describe it.
+4. **Missing terrain is reported, not fabricated.** Cells without a CELL record land in
+   `missing[]` with `reason: cell_not_found`, cells without LAND with `reason: land_not_found`;
+   the response stays `ok:true`, and `cellCount` counts only the cells that produced a landscape.
+5. **Bounded by construction.** The grid budget rejects oversized batches up front, and combined
+   with the 0.28 reply guard one oversized batch fails that exchange only.
+
+Failure codes: `invalid_request` (bad args, non-WRLD record, inverted or over-budget grid),
+`record_not_found` when the WRLD FormID does not resolve in the addressed file.
+
 ## Save / durability semantics
 
 `session.get_dirty_state` reports both unsaved in-memory changes and deferred

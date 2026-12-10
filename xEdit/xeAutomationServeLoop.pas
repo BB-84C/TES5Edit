@@ -38,6 +38,7 @@ uses
   xeAutomationCommandsElements,
   xeAutomationCommandsFiles,
   xeAutomationCommandsRecords,
+  xeAutomationCommandsTerrain,
   xeAutomationCommandsScripts,
   xeAutomationHostCli,
   xeAutomationTransportPipe;
@@ -253,6 +254,7 @@ begin
     // job facade so jobs.start and capabilities observe the same implemented set.
     xeAutomationRegisterCleaningCommands;
     xeAutomationRegisterRecordsCommands;
+    xeAutomationRegisterTerrainCommands;
     xeAutomationRegisterElementsCommands;
     // Scripts run against loaded data and locator resolution, so expose them only
     // after the session/files/records/elements command surface has been wired.
@@ -384,3 +386,4 @@ initialization
 finalization
   xeAutomationServeLoopStop;
 end.
+

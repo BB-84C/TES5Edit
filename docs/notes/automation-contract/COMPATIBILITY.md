@@ -387,6 +387,13 @@ The full schema reference, per-field types, and per-command envelope examples li
 - Adding a member to or reordering `supports.jobs.kinds`.
 - Adding a field to or modifying any frozen 7-code lifecycle `error.details` shape.
 
+## 0.29 — `terrain.land_layers`
+
+Additive: one new read-only command that returns per-cell LAND landscape data (DATA flags, the
+BTXT/ATXT layer table with quadrant and LTEX reference, VTXT alpha payloads, optional VHGT) for an
+inclusive worldspace cell grid. Requests are bounded by `maxCells` (1..64); responses stay inside
+the 0.28 reply limit. No existing command, field or default changed, so 0.28 clients keep working.
+
 ## What stays additive
 
 - New fields under `supports.*` subtrees.
