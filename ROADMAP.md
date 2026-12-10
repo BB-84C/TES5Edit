@@ -4,7 +4,287 @@ This roadmap exists to prevent design drift while the automation work is still f
 
 This repo's scope is the xEdit-side extension only. It may expose a stable CLI automation surface that an external MCP project can drive, but the MCP server/adapter itself is out of scope here.
 
-## Current Status
+<!-- real-cell-current-start -->
+## 当前有界接受：真实自有CELL未保存编辑到独立选定预览（2026-11-05）
+
+真实xEdit/MO2中新ESM/CELL/STAT/两个Temporary REFR保存重载后，仅内存A.X/scale改变，通过CELL-only实际JSON进入独立两帧。[Canonical](../RE/.opencode/artifacts/bgs-scene-p3f-target-read/real-cell-unsaved-20261105/acceptance.md)采纳reviewer `ses_e5493de57ffeOUP7FvmJ68KDOw`的`ACCEPT_REAL_CELL_BOUNDED_UNSAVED_TO_SELECTED_PREVIEW`。这是真实插件有界闭环，不是旧S5 fixture；完整CELL/world/生产API/三游戏场景尚未完成。
+
+- 691-byte baseline H0在编辑前/后、render后、最终discard后同。创建FullID03→fresh02与native file-local01显式lineage关联，不mask高位；75040旧flush partial/outcome unknown、76544 clean stop与73888实际读数分开。最终73888仅自有dirty/pending0，force discard→not_started，无save/flush，abandonment不冒durability。
+- 24f32仅A.X -1→-2/scale1.25→2两项改、22项同；getter RoundToEx实际JSON保留。两帧编辑后由before/after快照共用联合相机渲染，2target exit0、driver `NOT_OBSERVED`，5520变化像素框外0/B RGBA同。当前MODL确实际读取使用，alias本轮未做；资产冻结S5副本，不证MO2 winner/BA2/fullNIF。
+- [独立报告](../RE/.opencode/artifacts/bgs-scene-p3f-target-read/real-cell-unsaved-20261105/real-cell-independent-verifier-01/report.zh-CN.md)及[父实际复算](../RE/.opencode/artifacts/bgs-scene-p3f-target-read/real-cell-unsaved-20261105/real-cell-independent-verifier-01/parent-recheck-01/run-output/parent-recheck-receipt.json)核242输入/10检查/24反证，checker/wrapper exit0，原六核验文件SHA保持。save/edit原信封事后转录不补原核验输入缺口，错误/重复调用与v1–v6 sourceflags保持。
+- MO2 PID6388有意留测试档，mod active但磁盘该ESM inactive，私有pluginsFile实际加载，不称runtime插件启用。baseline/mod、43,211,227-byte cache、私有脚本/P清单保留，不cleanup或恢复ShipTest；最终Game Data/overwrite同名目标缺席。`S4Complete=false`，只接受两个自有对象/selected geometry/零旋转/源单位映射，严格只读/原子性/fullCELL/world Euler/生产/三游戏/性能未接受。
+- 下一目标为已有小CELL输入、实际资产来源/多模型完整几何/坐标约定，文档lane不冻结新plan/API/source。readonly Git分支HEAD与既有dirty保护，无branch/commit/push；[新HANDOFF](../RE/.opencode/artifacts/bgs-scene-p3f-target-read/real-cell-unsaved-20261105/docs-closeout-01/HANDOFF.md)及[父文档回执](../RE/.opencode/artifacts/bgs-scene-p3f-target-read/real-cell-unsaved-20261105/docs-closeout-01/post-docs-main.json)已有读回不覆盖/重跑，仅缺席父执行新CLI，worker不代父PASS或重跑祖先proof。
+<!-- real-cell-current-end -->
+
+## 历史S5接受（下方原current块完整保留）
+
+<!-- s5-meta-current-start -->
+## 当前有界接受：原生当前模型元数据实际驱动独立受控预览（2026-11-04）
+
+隔离SF1 fixture当前global base/model/scale经普通未保存编辑、owned元数据与SDK源释放后，已实际驱动独立双实例预览；完整真实地点未保存编辑到完整场景画面仍未通。[Canonical](../RE/.opencode/artifacts/bgs-scene-p3f-target-read/s5-meta-acceptance.md)采纳`ACCEPT_S5_BOUNDED_NATIVE_METADATA_TO_CONTROLLED_PREVIEW`，reviewer `ses_e5795fad0ffe0quQedZDBRz1F6`。X1–X4保持，不把prototype命名生产只读API或REFR world转换。
+
+- file-visible A与global effective C分开；C实际Model路径驱动renderer --input，alias同NIF仅证路径消费。scale1.25→2使显式实例投影约1.6倍，另一missing XSCL/GetScale False/out1与preview policy1分开。旧owned packet跨setter/源释放不变，caller平移/zeroEuler与固定camera不冒world单位，左中心不宣固定。
+- 普通Init missing NAME负例真实补0，不能称只读；正例仅允许缓存物化，有效内容在getter区间保持。constructed header6B ownership仍SOURCE invariant/4B actual signature，13 primary/3 owned Close不冒allocation probe/fullheap/OS handles。DefineSF1与nested callbacks R-/C+、外层R+/C+，driver/BDS OS exit仍`NOT_OBSERVED`。
+- 5 BDS=3FAILED/2Success；当前Q6四fresh strict完整，旧Q5四native的3旧pass/1partial单列；renderer3actual=1原父目录缺失失败＋2复审同路径一次性补偿成功/2frames。无失败回填、资格借用、native重跑或自动retry。当前SOURCE655056…/worker56ac81…、EXE448c4d…绑定实际原件。
+- [独立SUMMARY](../RE/.opencode/artifacts/bgs-scene-p3f-target-read/s5-meta-independent-readback-20261104-gamma01/SUMMARY.md)与[父实际复算](../RE/.opencode/artifacts/bgs-scene-p3f-target-read/s5-meta-independent-readback-20261104-gamma01/parent-main-recheck-01.json)核2598输入/23输出、91controls（12正/79拒绝）、11families/4 unittest方法，父已实际退出0；canonicalAcceptance=false为程序职责，不否认父调用。SOURCE134/protected2287/renderer90/SDK9各scope重叠分列，非fullhost/hermetic闭包。
+- `S4Complete=false`；完整地点/生产读取接口/REFR单位/Euler、多资产/完整NIF/材质、FO4/TES5、三游戏闭环与性能未接受。下一步按Init修复风险确定生产读取接缝/一致性与最小地点输入，不在文档lane创建设计/API/plan/source。旧profile两FAIL/关闭现场不probe或恢复。[新HANDOFF](../RE/.opencode/artifacts/bgs-scene-p3f-target-read/s5-meta-docs-closeout-20261104-gamma01/HANDOFF.md)和[父文档回执](../RE/.opencode/artifacts/bgs-scene-p3f-target-read/s5-meta-docs-closeout-20261104-gamma01/post-docs-main.json)已有读回不覆盖/重跑，仅缺席由父新CLI执行，worker不代父PASS，无Git/发布或现场操作。
+<!-- s5-meta-current-end -->
+
+## 历史X4接受（下方原current块保持）
+
+<!-- s4-x4-current-start -->
+## 本地consumer-data当前接受：三file来源拓扑与地点成员分类（2026-11-04）
+
+资产预览原型已有；本仓数据出口新增三插件贡献地点时的每对象winner与member/移出/删除/unknown分类，provider顺序不改业务；真实地点未保存编辑到renderer画面仍未通，不是场景服务交付。[当前canonical](../RE/.opencode/artifacts/bgs-scene-p3f-target-read/s4-x4-acceptance.md)采纳reviewer `ses_e5a1eae28ffejTT1GlnayqVHlz`的`ACCEPT_S4_X4_BOUNDED_SOURCE_TOPOLOGY_CONSUMPTION`，X1/X2/X3保持历史依赖。
+
+- 12唯一native=4snapshot＋8default/4pairs，无calibration；8 attempts/32 samples。原4snapshot RAW_CHECKED_NOT_ACCEPTED、8default FAILED保留；target exit0/stderr空/RETURNED、DTO无异常，driver OS exit仍`NOT_OBSERVED`。严格派生reader只修default c25按两个member winner已核header dataSize求和（捕获116非硬编码），snapshot仍0，不豁免其它counter或改原件。
+- member20001000/20001003位于DTO0/3，moved/deleted夹行与tail unknown保留；非member六blank不冒missing/not_checked。tail FieldsComplete=true但DiscoveryComplete/Complete=false保持。全三file图与provider permutation独立核对；clean17/tail19 active bindings释放后同owned DTO编码，不冒全部GRUP/allocator释放。
+- [V4摘要](../RE/.opencode/artifacts/bgs-scene-p3f-target-read/s4-x4-independent-readback-20261104-gamma01/SUMMARY.md)和[父实际复算](../RE/.opencode/artifacts/bgs-scene-p3f-target-read/s4-x4-independent-readback-20261104-gamma01/parent-main-recheck-01.json)核12actual、16比较/16来源、95显式控制（6正／89负），1445输入/24输出为文件数；父实际退出0，执行器canonicalAcceptance=false不否认父调用或代canonical。
+- current67/sourceUsed194/build40（31 SDK/9 OBJ）/oldInput719分别保护，不沿用Q3计数或宣full compiler closure/heap。`S4Complete=false`；更广namespace/partial/light/medium/injection、subset/unsupplied winner、persistent、warm/mixed topology、public handler/full diagnostics、真实327/生产loader/renderer三游戏画面及性能仍open。旧profile两FAIL/writer UNKNOWN及关闭现场/删HD不probe或恢复。
+- 下一步只调查REFR→base→model、scale/空间单位及公共当前值接缝，不在文档lane设计API/新plan/源码。[新HANDOFF](../RE/.opencode/artifacts/bgs-scene-p3f-target-read/s4-x4-docs-closeout-20261104-gamma01/HANDOFF.md)及[父文档回执](../RE/.opencode/artifacts/bgs-scene-p3f-target-read/s4-x4-docs-closeout-20261104-gamma01/post-docs-main.json)已有读回不覆盖/重跑，仅缺席父执行新文件CLI；worker不代父PASS，无Git/branch/commit/push或现场动作。
+<!-- s4-x4-current-end -->
+
+## 历史X3接受（下方原current块保留当时原文）
+
+<!-- s4-x3-current-start -->
+## 本地consumer-data当前接受：连续X→Z后的mixed当前消费（2026-11-03）
+
+资产预览原型已有；本仓数据出口原型在plain/compressed基础上补齐本片owned/plain两对象先移动再旋转后的当前值消费；真实地点未保存编辑到renderer画面仍未接通，不是生产API或场景功能交付。[当前canonical](../RE/.opencode/artifacts/bgs-scene-p3f-target-read/s4-x3-acceptance.md)采纳reviewer `ses_e5b30972cffel17hQ518yIIxgM`的`ACCEPT_S4_X3_BOUNDED_MIXED_CURRENT_READSET_CONSUMPTION`。
+
+- Q3 SOURCE `0dd05c7f…7e118`、worker `f70e5074…c2760`与两stage新BDS资格绑定；按row0 X→Z、row1 X→Z正常Double setter。当前X与新Z同时保留，DATA own24B/旧X own0/独立Z own4B；不读DATA陈旧尾Z，不放宽selected leaf/vector/exact资格。Z getter有意未观察，不补90/0/NULL。
+- **7唯一native=6业务/default＋1校准**，2default/1 pair在6内；10 attempts/40 samples。output不足时第二row六not_checked仍发布；old payload不足则第二helper已完成但第二DTO不发布，第一row与失败工作分账保留。十bindings释放后原encoder处理同owned DTO，三域nonpeak累计/四peak max，不refund/reset。default正常非空两member兼容。
+- [V3摘要](../RE/.opencode/artifacts/bgs-scene-p3f-target-read/s4-x3-independent-readback-20261103-gamma01/SUMMARY.md)与[父实际复算](../RE/.opencode/artifacts/bgs-scene-p3f-target-read/s4-x3-independent-readback-20261103-gamma01/parent-main-recheck-01.json)核7actual、12来源、94控制（84拒绝／10接受）、1181输入/25输出文件，父实际退出0。程序固定executor免责声明不识别调用者；原7state仍RAW_CHECKED_NOT_ACCEPTED，native exit0/stderr空而driver OS exit仍`NOT_OBSERVED`，X1/X2不重跑或重计，旧FAILED不回填。
+- `S4Complete=false`；仅本片owned/plain mixed有界关闭，mixed×compressed、身份拓扑/namespace、public handler/full diagnostics、剩余负例、真实地点/现场327、完整B/whole3F/renderer三游戏画面与性能待证。current67、402 source-used、41实际build refs分列，非full compiler closure/heap/CPU证明；fdDigits/callback/ABI/MXCSR限制保持。旧profile两FAIL/writer UNKNOWN与关闭现场/删HD不probe或恢复，sealed plans/资格/raw/canonical不改。
+- 下一步侦察/规划真实地点最小装配所需来源身份与公共入口，不在文档lane冻结layout/协议/API/DTO/profile或写新实施plan。[本轮HANDOFF](../RE/.opencode/artifacts/bgs-scene-p3f-target-read/s4-x3-docs-closeout-20261103-gamma01/HANDOFF.md)与[父文档回执](../RE/.opencode/artifacts/bgs-scene-p3f-target-read/s4-x3-docs-closeout-20261103-gamma01/post-docs-main.json)区分worker自检与父调用：存在读回不覆盖/重跑，仅缺席由父执行新CLI，无Git/源码/现场动作。
+<!-- s4-x3-current-end -->
+
+## 历史X2接受（下方原current块保留，不作为当前指令）
+
+<!-- s4-x2-current-start -->
+## 本地consumer-data当前接受：压缩记录两对象当前值消费（2026-11-03）
+
+资产预览原型已有；本仓数据出口在plain基础上新增本片compressed cold/warm两对象当前值与正常未保存修改覆盖；真实地点到renderer画面仍未接通。这不是生产API或渲染功能交付。[当前canonical](../RE/.opencode/artifacts/bgs-scene-p3f-target-read/s4-x2-acceptance.md)采纳reviewer `ses_e5c4cf37affeJgb8WRpTr7cKlg`的`ACCEPT_S4_X2_BOUNDED_COMPRESSED_READSET_CONSUMPTION`，X1继续作历史依赖。
+
+- Q2 SOURCE `20096ff5…`、worker `17cedc6e…`绑定两次新canonical BDS资格，不借X1 EXE。cold真实codec消费两record六槽；warm修改后的X取dc4B、五siblings取各自MR，非旧file。第二helper压缩额度不足发布六not_checked，保第一copied6和已有回执／route工作；十bindings释放后同owned DTO编码，不reset/refund或codec重复收费。
+- **12唯一native=10业务/default＋2校准**，4default/2 pairs在10内；16 attempts/64 samples，native exit0/stderr空，driver OS exit仍`NOT_OBSERVED`。全部原state仍RAW_CHECKED_NOT_ACCEPTED，无新增numeric FAILED豁免；X1的26次与原三FAILED保持，不重审或计入X2。[V2摘要](../RE/.opencode/artifacts/bgs-scene-p3f-target-read/s4-x2-independent-readback-20261103-gamma01/SUMMARY.md)与[父实际复算](../RE/.opencode/artifacts/bgs-scene-p3f-target-read/s4-x2-independent-readback-20261103-gamma01/parent-main-recheck-01.json)核12actual、17来源、78控制（63拒绝／15接受）、1064输入／23输出文件；父确已实际退出0，固定worker程序免责声明不改变调用者事实。
+- `S4Complete=false`，完整B/whole3F/renderer、mixed第二叶/coalescing、身份拓扑、public handler/full diagnostics、真实327/现场、三游戏未保存到画面与性能仍open。capture strict decoder/冻结SOURCE不冒新native stream-end/cleanup、异常/OOM、ABI/MXCSR或full closure/heap证明。current67／201 source-used与全部旧sealed计划／资格/raw/canonical保护；旧profile两FAIL/writer UNKNOWN与关闭现场／删HD状态不probe/恢复。
+- 下一小片按结果补混合编辑当前值消费，随后是阻塞最小真实地点闭环的身份与公共入口，不冻结实现/API/DTO/profile、不进入生产。[本轮文档HANDOFF](../RE/.opencode/artifacts/bgs-scene-p3f-target-read/s4-x2-docs-closeout-20261103-gamma01/HANDOFF.md)与[父文档回执](../RE/.opencode/artifacts/bgs-scene-p3f-target-read/s4-x2-docs-closeout-20261103-gamma01/post-docs-main.json)提供新文件门：存在读回不覆盖／重跑，仅缺席由父执行新CLI；worker不代写父PASS，无Git/源码/现场操作。
+<!-- s4-x2-current-end -->
+
+## 历史X1接受（下方原current块完整保留，不作为当前指令）
+
+<!-- s4-x1-current-start -->
+## 本地 consumer-data 当前接受：同acquire两row plain有界消费（2026-11-03）
+
+- [当前canonical](../RE/.opencode/artifacts/bgs-scene-p3f-target-read/s4-x1-acceptance.md)采纳reviewer `ses_e5cd04653ffe5Sz5y482VnVP3C`的`ACCEPT_S4_X1_BOUNDED_TWO_ROW_PLAIN_READSET_CONSUMPTION`。已有资产预览原型；本仓推进批量数据出口，完整地点装配与xEdit未保存编辑到画面尚未接通，不是renderer功能或生产API接受。
+- Q `s4-x1-source-20261103-worker01/`实际双stage canonical BDS qualified；SOURCE `c03687a7…`、candidate EXE `3fee54ea…`、baseline EXE `2840b83a…`均为fixture shadow，不是shipping/current Core改动。E严格getter数值派生解释保原三owned FAILED/normal_setter_readback、三mapped RAW_CHECKED_NOT_ACCEPTED；新增20actual仍DERIVED_RAW_CHECKED_NOT_ACCEPTED，不改stored Single、helper/collector/encoder或旧terminal。
+- **26唯一native=24业务/default＋2独立calibration**；4次default在24内，共2 pairs。两REFR同acquire消费各自当前winner，正常setter1.25/2.5，十bindings释放后同DTO编码，42 attempts／168 samples。nonpeak累计、peak取max，第二row admission/output/post-helper route及legacy DTO预算均具名核验，失败work/receipt与已发布prefix分账；default正常非空两member兼容。native均exit0/stderr空，driver OS exit仍`NOT_OBSERVED`。
+- [独立V最终入口](../RE/.opencode/artifacts/bgs-scene-p3f-target-read/s4-x1-independent-readback-20261103-gamma01/SUMMARY-RECHECK-CORRECTION.md)与[父实际复算](../RE/.opencode/artifacts/bgs-scene-p3f-target-read/s4-x1-independent-readback-20261103-gamma01/parent-main-recheck-01.json)覆盖26actual、105项（77拒绝／28接受），后者实际exit0。1309 inputs／30 outputs为文件数。原v1 set-repr诊断RED／v2仅typed字符串set稳定化分列，不忽略真实数值或counter差异。
+- `S4Complete=false`，S1/S2/S3A/S3B/r6保持，完整B/whole3F/renderer/生产loader/真实327/三游戏闭环/性能仍open。原20类目录的累计exact/minus与peak只在plain两row域有界关闭；compressed/mixed、身份拓扑、其它helper budgets、sidecar/OOM及full handler/diagnostics仍待后续，不自动launch或冻结publicAPI/DTO/profile，不宣9M pins收益。
+- current67、195 source-used及原sealed详细计划/canonical/raw/qual保持，非完整compiler closure。旧profile两FAIL/writer UNKNOWN不归因给owner关闭xEdit／删HD，不probe/恢复现场。本轮只七当前MD及[新docsproof](../RE/.opencode/artifacts/bgs-scene-p3f-target-read/s4-x1-docs-closeout-20261103-gamma01/HANDOFF.md)，`PARENT_POSTDOCS_PENDING`仅为worker时点；父状态按同目录实际post-docs-main.json是否存在及内容读取，已有则不覆盖或重跑。worker自检不冒父PASS，无源码、Tests、installed、Git或共享进程操作。下一步依据接受事实制定下一小片源码覆盖计划。
+<!-- s4-x1-current-end -->
+
+## 历史 consumer-data 接受：S4 r6 pilot可供扩展SOURCE，当时完整S4未完成（2026-11-03）
+
+- [新canonical](../RE/.opencode/artifacts/bgs-scene-p3f-target-read/s4-pilot-acceptance.md)为ACCEPT_S4_PILOT_OWNED_READSET_CONSUMPTION_FOR_EXTENSION，same reviewer `ses_e60459c53ffeAzzrMKhaoqSTiO`批准、父采纳。S1/S2/S3A/S3B保持；本次仅两个snapshot正控与两组fresh nil-policy default mirror，不关闭Task S4或B研究。
+- r6 SOURCE manifest `2ea26548…`、candidate qualification `cb214b8e…`/EXE `d3da4d05…`、baseline qualification `36d62543…`/EXE `b73943f2…`，两stage实际qualified、共同fixture宏的shadow。六native实际exit0/stderr空，但原件仍5 PILOT_READBACK_ONLY/intent0＋1 warm FAILED/intent1及exact derived，原readback/setup缺失保持；driver actual全部NOT_OBSERVED。
+- actual targetfile0/winnerfile1，cold六bits和warm当前X独立4B=1.25、五siblings来自winnerfile。独立source-holding callee返回后八bindings析构与两file关闭，再由原encoder编码；mapped24/owned22事件，不冒全heap/free仪器。default非空member、cold KC资格拒与warm data_storage_unstable的六unsupported均合法；两fresh pair semantic/非计时accounting等价，每次计时只对本次provisional。
+- CIE是辅助Cell，payload selected仍exact类/actual declaration资格。17维账本pilot正例可对账，20类design-only扩展未测；private字段/groupheader span/progress/sizeCallback/closure unknown及S3B十条raw witness缺口保留。r5 native1/八对象无事件/未编码失败不回填，frame充分修法不等于已定位具体compiler temporary。
+- 独立raw-audit-05/case-readback-02重读6actual/2pair，66校准=8正控+58负控；axis exact-ID false-green的RED与修后全重核均保留。原父parent-main-recheck-01实际PASS、1034inputs/36outputs changedFiles=[]。新docsproof不重跑该核验；本轮保护current67/主Win32、两仓HEAD/其它dirty，无源码/Tests/installed/profileData或Git写。S4Complete=false、生产renderer未通；下一步依据pilot制定扩展SOURCE详细plan并review，再走新资格/运行/独立接受门，不缩原合同或冻结publicAPI/DTO/profile，不自动launch未覆盖catalog。
+
+## 历史 consumer-data 接受：S3B r5 shadow warm snapshot，当时S4仅依赖门解除（2026-11-02）
+
+- [S3B canonical](../RE/.opencode/artifacts/bgs-scene-p3f-target-read/s3b-acceptance.md)正式采纳同对象reviewer `ses_e62daaaa1ffesAT9E2bpOg5DaQ`的ACCEPT_S3B_BOUNDED_CURRENT_WARM_TARGET_SNAPSHOT，S1/S2/S3A保持。manifest e753da…/buildqual89d2…/EXEb04266…绑定唯一gamma03最终op-7b2a602e698a461cb0d1ba671e47a8b6，161actual/80pair齐、operation exit0；独立全量161raw/80pairs及56测试方法通过、0检查失败。
+- 160普通intent0九文件、1固定intent1原FAILED八文件独立derived，1448terminal文件，不补第1449份readback，不称原driver全绿；driver actual exit全NOT_OBSERVED。candidate36copied/3partial各5/31unsupported/8not_checked/2missing，业务copied231槽+calib另6，40共同拒绝zero-copy。legacy79正常completed/1同异常，真实非空index8条、预算18业务+独立校准、flags4条分证。
+- opaque两不等值原样保留，cross-fresh未证distance不作等值非fullraw equality；fixed source-class真实早拒source_member_identity，不证后序classguard。五类nil/ignore各两条共10条direct witness缺口SOURCE-bound，progress/sizeCallback、unknown55及localheap/closure限制保持。旧r3/r4/gamma01/02 FAILED/HOLD/exit1不洗绿。
+- 下一步只写S4 shadow owned-readset消费具体plan并review，之后实施及默认兼容E2E；S4未实现/未接受，API/DTO/profile未冻结，producer-to-renderer未通，whole3F/真实327/现场/性能/生产未完成。父seal recheck实际PASS，2121inputs/13outputs不当native数；本轮只七MD及新proof，current66/重要9/主Win32与既有dirty保护，无Git写、source/tests/installed/profileData或现场变更。
+
+## 历史S3A表征接受记录（2026-11-02：当时S3B未实现）
+
+- [S3A canonical](../RE/.opencode/artifacts/bgs-scene-p3f-target-read/s3a-acceptance.md)采纳同对象oracle `ses_e63f1ebd6ffeCwbL6DNlO5leOr`的ACCEPT_S3A_BOUNDED_NATIVE_WARM_STORAGE_CHARACTERIZATION，仅r4 16fresh/68frames的CHARACTERIZATION，非warm snapshot helper接受。S1/S2保持；父recheck02实际PASS、1525inputs146outputs无变，文件数不冒执行数。
+- 单叶owned4B与siblings借file/mrStorage、coherent未展开vector并存且祖先invalid；mixed第二正常path准备先coalesce DATA owned24B，旧Position.X owned归0，然后Rotation.Z新owned4B/其余借DATA，不能写两owned叶并存。固定90实际DA0FC93F由typed RoundToEx/source-body probe和独立IEEE推导支持，不是原compiled-call/MXCSR/ABI证据，不hardcode/epsilon/改engine。
+- 四旧reader false-green由本批独立完整检查补足，旧tool不改；未来S3B继承当前成员完整、declaration parent/source及logical owner与负控，header规则随允许变更限定。33项判别含final毒化不变控制，不称全拒。driver own exit NOT_OBSERVED、局部析构/observer/progress未接/sizeCallback未正控和非全closure保持；r3原reader FAILED与旧raw不回填、不进r4分母。
+- 当前S3B只具体source调查/plan制定未实现，S4/whole3F未完；不写S3B合同，不动Core/原Tests/qualifiedcode/calibration或旧seals，被seal包含的S3A原计划保持历史。本轮仅七MD和新postdocs，无Git/生产/现场动作；owner关xEdit/删HD不查不恢复，旧profile两FAIL不归他。
+
+## 已完成S2有界cold接受记录（2026-11-02）
+
+- [S2 canonical](../RE/.opencode/artifacts/bgs-scene-p3f-target-read/s2-acceptance.md)采纳同对象reviewer `ses_e656406fdffe2bJcZh2Tsj34H2`的ACCEPT_S2_BOUNDED_COLD_TARGET_SNAPSHOT，S1接受保持。r5 EXE167005cf…，最终矩阵238pass/0other；238 selectors/64case IDs/27种owner bytes，registered112/synthetic126，mapped/owned119各。54copied/4missing/148unsupported/28not_checked/4control；2142原快照，不把组合数当不同输入字节数。
+- 原reader的mapped ownedArrayBytes伪造缺口由独立检查补足，真实mapped均0；不改旧qualified工具或重跑native，未来S3/消费须带此负控。progress未接runtime事件、sizeCallback未正控，相关BGS调用不存在仅为source-bound结论；四control各113事件/八类，不冒真实SF1全callback校准。native child实际exit0与driver自身NOT_OBSERVED分开。
+- 父parent-recheck-01已PASS：7363输入含仅保全、187输出，非native计数。current66/stage74/unit55/SDK39名称30物理文件/link9/继承70不相加为全closure。r2/r3编译FAIL、r4四PASS一controlFAIL、53时hold及202→210外壳异常保留，不混r5分母。
+- 当前S3仅source调查和计划细化未实现，S4未做；详细S3合同由主控另定。本轮不改current Core/原Tests/qualifiedcode/installed/profile/Data，无生产集成/新API/资格放宽、真实327/性能/现场证明，whole3F open。owner关闭xEdit/删HD不恢复/查询，旧profileFAIL不归他；无Git/发布。旧文档postproof保持其时点，不回填。
+
+## 本地 consumer-data 历史中间记录：当时S2 r3构建已启动未资格化（2026-11-02较早）
+
+- S1有界接受不变；S2 reviewer `ses_e656406fdffe2bJcZh2Tsj34H2`已批准PLAN及r2 SOURCE_FOR_BUILD。r2首compile实际因TargetS2Observe.pas(30) E2029缺initialization而Failed，旧err保留；不是LF、root ABI或算法失败。
+- [S2当前报告](../RE/scene-renderer/.superpowers/sdd/target-snapshot-s2-report.md)的r3只加initialization及S2Events:=nil两行，原finalization Free不动；父做compilerrepair-exact.diff窄核对，不伪称r3完整独立复审。manifest=6a129b8349c72cd0acb173d0c562f75d5ef13b818702af571db2dad8e45a77d1，SOURCE资格=5161ebd7c42a7517ec720995a36bec85c6ac5e315a8c0ac083ce8fc377adecf8。current66/S1继承保持；offline32通过，64cases/238selectors只为未执行目录。
+- [执行计划](../RE/scene-renderer/docs/superpowers/plans/2026-11-01-target-data-snapshot-isolated-execution.md)当前S2 r3首canonical BDS已启动，start=candidate-9269dd5e8ce7447f80fad747dc454eda、PID31728/creation134380801055185780，父已exactidentity ack CE；仅STARTED_NOT_QUALIFIED，不是build/native通过。此worker不查进程或后续结果、不等待；父另取实际资格，再决定native。
+- 尚无S2 pilot/runtime接受，S3/S4未做；S1旧docs在其时点的plan-review记录与全部旧proof保持。B隔离授权已得不重问，生产与现场仍未授权，无新API/版本/资格放宽；current Core/原Tests/installed/profile/Data/vendor不改，owner关闭xEdit/删HD不恢复/查询，旧profile两FAIL不归该操作。all dirty/untracked与既有分支保持，本轮无Git。
+
+## 本地 consumer-data 历史中间记录：S1接受、当时S2计划审查中（2026-11-02较早）
+
+- [S1 canonical](../RE/.opencode/artifacts/bgs-scene-p3f-target-read/s1-acceptance.md)已采纳同对象独立接受ACCEPT_S1_BOUNDED_FOR_COLD_SNAPSHOT。r2同原件派生双stage的17 legacy各执行一次，加31 strict为65执行/48 unique；独立初检2407+补充605=3012检查、79负控、114原快照，不是3012 native或65不同case。只接受共享计算与已测legacy/strict行为。
+- candidate legacy真实命中共用span/advance/effectiveXXXX，XXXX顺序及24/6、20/6、16/8窗口保持；old codec定义容忍不变，新strict的END/total_out/input消费/首错与cleanup分类独立。生命周期仅SOURCE scope、部分输入为sealed catalog推断、zero只selected观察，无额外析构/heap、完整compiler闭包或性能证明。actual source selected15+additional48唯一63、stage68/70、bindings47/49分开，不能套KC的68输入。
+- 按[隔离执行计划](../RE/scene-renderer/docs/superpowers/plans/2026-11-01-target-data-snapshot-isolated-execution.md)，当前进入[S2 brief](../RE/scene-renderer/.superpowers/sdd/target-snapshot-s2-brief.md)计划审查；截至本轮记录尚未实现。S1不是S2实际mapping/完整record扫描/六槽copy、S3 warm/未保存、真327可读或生产资格；S2后才制定S3具体接缝，whole3F未完工。并行审批结果及下一canonical/progress由父后续绑定，本worker不等、不改brief、不预报通过。
+- B隔离授权和SDD不重问。current Core/原Tests/installed/profile/Data不改，无API/版本冻结、资格放宽或生产集成。KC负例、祖先不采用/exit unknown、0.26及profile两FAIL原件保持；owner关闭xEdit/删除HD为external，不恢复/新probe，不以旧56184 ready作当前状态。全部dirty/untracked保护，无Git或外部动作。
+
+## 本地 consumer-data 历史开工：B隔离授权已得，当时execution plan制定中（2026-11-01）
+
+- [主控提案](../RE/scene-renderer/docs/superpowers/specs/2026-11-01-constrained-target-data-snapshot-proposal.md)及[源码映射](../RE/scene-renderer/.superpowers/sdd/target-snapshot-source-map.md)仍为依据，本worker不改，提案审批由父维护。oracle四项澄清之后，owner已对进入该范围隔离原生实验明确“好，继续”，[授权记录](../RE/.opencode/artifacts/bgs-scene-p3f-target-read/experiment-baseline-20261101-gamma-01/authorization.json)保留上一ask及答复。B语义/隔离实验已授权，尚无实现/native通过；A逐eager不保整次前写失败、A2范围更广的判断保留。
+- B隔离合同拟在Core内部共享纯framing/strict inflate、证明warm current overlay并owned复制六stored raw f32及可证未保存覆盖；不Init、不挂children、不执行字符串/显示getter/AfterLoad/normalizer，无第二plugin parser或disk fallback。成功只证当前目标bits，不认证整record或降低其它场景数据要求；无关required不补、不自动拒可证DATA，display/write normalizer存在本身不误拒。正常warm单叶owned及混合覆盖必须为正例，compressed cold最终必需。
+- 整体窗口/压缩/framing/唯一性/layout失败不提交copied；warm独立槽失败可partial，预算未检不记missing，未检record required不冒MissingMembers=[]。新strict不改变legacy有定义容忍；只提议算法与验收边界，未冻结API/DTO/版本，无新实现、三游戏场景/真327可读或性能证明。
+- [KC父控postdocs](../RE/.opencode/artifacts/bgs-scene-p3f-kc/docs-closeout-20261101-gamma-01/post-docs-main.json)已PASS；旧design-main的ownerApproval=false保留其历史时点，不回填、不重跑。当前小baseline+开工MD，主控制定B execution plan，source/review/runtime门后续独立，沿已定SDD不再问流程。授权仅隔离实验，不含current production/原Tests/installed/profile/Data/vendor写、生产集成/部署或shared生命周期；owner关闭xEdit/删除HD的external状态不恢复/查询/新H0，旧profile两FAIL独立保留。whole3F open。沿父本次读回分支HEAD5ffe6038，保护全部dirty/untracked，本worker无Git。
+
+## 本地 consumer-data 已完成研究收口：KC接受含negative，生产资格不放宽（2026-11-01）
+
+- [KC主控canonical](../RE/.opencode/artifacts/bgs-scene-p3f-kc/acceptance.md)采纳原oracle研究收口，主控命名ACCEPT_BOUNDED_KC_RESEARCH_WITH_NEGATIVE_RESULTS。19 unique业务来自六run：r4b synthetic12/16含真实失败前缀、registered3/3，r5四个fresh selected各1/1；A1四unique重复20rows不加业务。1966机械检查含hashmetadata、34负控检出及493sealed输入保持，不是native次数或negative变绿。
+- C3 embedded tail definition48/47/live1，quarantine且cleanup未证、无ownership-final、进程exit1；C4非法UTF8即使exit0也有额外getter/progress/hex cache。18图closed不等safe。synthetic私有NAME为显式scaffold，registered真实SF1旁路；r1/r2/r3失败、_FormID26/weakparent27关系风险保留，不宣UAF。两包17+51唯一并集68，不拿active inventory70/71当全集或compiler闭包。
+- current源码/原Tests/guard/width/API/installed不变，无部署。用户关闭xEdit与删HD不恢复、不查询，旧profile两FAIL独立保留。global post-restore没有raw快照，真327/loader/host/现场未验。KC研究及父控文档后核对已完成；旧接受不转成B测试，当前下一步见上方设计提案。whole3F open，不为负例改阈值。
+
+## 本地 consumer-data 历史开工：KC计划当时审查中（2026-10-31）
+
+- 当前是[exact KC副作用计划](../RE/scene-renderer/docs/superpowers/plans/2026-10-31-readset-kc-native-qualification-experiment.md)的独立审查阶段，**未批准、未实现、未构建/执行**。新工作只拟进入具名shadow实验，不修改current Core/Tests、生产guard/width规则、主工程或现役环境；不能把KC=Keep Case当安全证明或声称全部327条DATA正常。
+- 主控已实际完成祖先postdocs-v2 PASS及after-main-note，canonical2e3eed…关闭；旧v1 FAIL/旧seal不改、不重跑。原不采用/不集成/不部署与exit unknown维持；诊断canonical27d222…、profile两FAIL/writerUNKNOWN及whole3F open维持。下一步只等主控收到正在进行的独立计划审查，不增加新SDD模式问答。
+- starting state由父新鲜读回提供：`feat/automation-value-details@5ffe60389433df4aace0e46d6b80005f6f44f482`，全部既有dirty/untracked保留。新小基线`../RE/.opencode/artifacts/bgs-scene-p3f-kc/baseline-20261031-gamma-01/`只记9项具名current源/工程hash及旧接受/收尾证据，未复制source或二进制，不重扫402/444/Data；本worker无source/Git/target/lifecycle动作。
+
+## 本地 consumer-data 历史恢复：祖先复用isolated接受，不采用/不集成（2026-10-31较早）
+
+- [新实验canonical](../RE/.opencode/artifacts/bgs-scene-p3f/ancestry-experiment-acceptance.md)接受fixture有界等价。6912 checks/0FAIL含hash/metadata；实际201样本=98 fresh AB/BA pairs的196+1推导baseline+4mutation，另8局部边界；199图释放、529entry/anchor平衡。仅shadow artifact中的63selected/53units/71stage files，非全闭包，未改current产品或原Tests。
+- **不采用、不集成默认、不部署**：memo慢54/快44，36.6187ms baseline对37.7280ms memo；少556实际walk但pins/两遍扫描不减，all-miss64→64且更慢，不推Lodge/9M。V5 7c8a…已有构建资格，无需重建；native exitCode=null、OS终态未知，不报exit0。
+- 原helper接受13/23非法流，独立strict全部拒绝且真实402流无缺陷；后续使用独立strict核验，不以helper自检作格式权威。audit-01的117误报已留证修正，不改产品；旧编译/cycle失败保留。诊断Task1/2/4 postdocs已完成，profile内容FAIL不洗绿；group-tree未实现，KC仅源码调查，成本/KC安全判据另窄plan尚未施工。无source/API/README/Git动作，whole3F open。
+
+## 本地 consumer-data 历史现场恢复：0.26语义接受，profile内容保护FAIL（2026-10-31较早）
+
+- [主控现场canonical](../RE/.opencode/artifacts/bgs-scene-p3f/live-diagnostics-acceptance.md)的with-exclusions结论不变。run内`live-readback-gamma-unique/verification-v2.json`及`summary-v2.md`已回读：2479项=2477 PASS+2 FAIL，exit1，诊断语义PASS，两项profile内容FAIL保留。现场机械门已完成，仅文档后读回待主控运行；不套旧2579，不关闭Task3/whole3F。
+- **PROFILE_CONTENT_UNCHANGED: FAIL**：ShipTest plugins4748→4900、loadorder4811→4963各+152且hash变；另五项metadata-only。writer UNKNOWN、H0无raw，不造逐行diff、不恢复profile、不宣全环境未变。launch刷新解释仅获时序支持；source/BB84/cache/assoc/非递归Data限定保持与两项内容失败分开。
+- 用户授权备份011567→41ed/0.26并明确“改用ShipTest”；activeMO249740与MCP均ShipTest，没切档/重启MO2。PS显式源/clone与organizer active-profile依赖分清。实际56184/0.26/188files/consentfalse、dirty/unsaved/pending0、health响应，有意保留；Win32默认保持。安装及readonly启动已发生，旧未授权/未部署文字仅历史。
+- 五次full同7680成员/327物化失败/1962字段unsupported；全部首拒绝EDID/TwbStringKCDef/custom_definition_class，七桶2289events不是坏记录数。counts/groups/context完整、sampleUnrepresented2261因4sample/桶；无全327-ID导出。1byte/1group/partial/strict/legacy已实测；自报8d1e…hash不能证明fullDTO重算或profile等价。新资格支持需另证，不fallback legacy。
+- 31条tool-normalized回执29completed/2error，原state_violation/invalid_request及上游truncated保留；新capture补旧26漏start1782ms。资源459样本465.875s非startup，整进程CPU88.734375s/private8.081GiB/RSS11.340GiB非增量或收益。4524合作停止后缺席，56184保留，60616未知不归因。
+- 上轮已更新四份0.26合同/README，本轮保持原字节；MCP digest expected0.23不是daemon版本。源码、测试、配置、工具与Git不动。主控canonical已记机械v2，本worker不改；下一步主控文档后读回及bgs启动副作用调查，Task3/未保存renderer仍未完成。
+
+## 本地 consumer-data 历史候选恢复：Task2B本地接受与shipping候选资格完成（2026-10-31较早）
+
+- [本地canonical](../RE/.opencode/artifacts/bgs-scene-p3f/diagnostics-local-acceptance.md)已由主控采纳原reviewer `ses_e71e4597effeHczOrRTe4J3VfK`的ACCEPT_LOCAL_DIAGNOSTIC_INTEGRATION_BOUNDED。原verifier `ses_e75be243effeF61XpdL88V8LNY`同ID完成2579/2579（2232主+347parser）、9内存负控；241工件197JSON/40netstrings/4文本、58wire=54+4。native九组/transport一个场景四调用PASS且stderr0，仅隔离本地，不是shipping/MainForm/327现场/whole3F接受。
+- 原重启前测试构建有效、恢复复用，原ID连续性与工作保全已完成，不重排旧pending。315selected非全闭包；5205623超界native JSON未保留只可引用自报，callback/dirty0和释放路径不冒完整trace。原raw/proof/seal不回写。
+- `.opencode/artifacts/readset-diagnostics/product-build-run-20261031-065804678/qualified-product-stage/candidate-qualification.json`已资格化正常shipping候选：41ed63666ddb4d61251c8ba885671c85a4ba378f8bf80eff235dbcdc75542067/56461141B、AMD64 GUI LiteDebugWin64、正常defines且无WB/testpaths/doubles/强制R+；err19701B/a39afb…，1:36含CE等待。402selected非全闭包；productExecuted/deployed=false，仍未执行/安装。
+- `final-win32-restoration.json`证明current项目6e202…原字节恢复Win32，AT_BUILD576a5d…Win64冻结保留，另401当前输入与402冻结源无漂移。installed011567仍0.25；主控07:11:25UTC最后读回BDS2724/sampler56236缺席、MO249740保留，MCP not_started，无新xEdit或旧lease。不是本MD worker进程查询。
+- 下一步仅是主控尚需提出并取得新现场许可：保全当前安装件、替换41ed候选、同MO2/BB84自用2只读启动，预检900秒与9–11分钟保护；不forcekill、不改plugin/profile/Data、不启IKnow/RedPill、不重启MO2。用户重启/旧3E许可不继承；尚未发问不归为用户未答复。见[候选四段交接](../RE/scene-renderer/.superpowers/sdd/readset-3f-product-candidate-handoff.md)。Task3仍SOURCE候选；本轮无source/public合同/Git/build/MCP/安装/生命周期动作，3E关闭基线及新资格原件不动。
+
+## 本地 consumer-data 历史恢复：重启后执行完成，独立接受当时待结论（2026-10-31较早）
+
+- [重启恢复报告](../RE/scene-renderer/.superpowers/sdd/readset-3f-reboot-recovery-report.md)记录boot06:00:33.500Z、新anchor1793427034769。Windows原因UNKNOWN；同ID恢复，不归因供应商，不丢弃已落盘编码。原builder `ses_e7cd21db3…`的`recovery-20261031-061456117/`核315 selected/冻结、九项SOURCE和462 guards保持，无rebuild。
+- 原编译在10-30 18:37:04Z已Success：err d1836ea…/11177B、EXE17969cbd…/7514624B、AMD64/三WB测试宏/R+/assert，仅隔离测试非shipping。原source reviewer完整ID `ses_e71e4597effeHczOrRTe4J3VfK`由主控找回并同ID续接，现APPROVE_SOURCE_FOR_TESTS。旧“未编译/无裁决”仅为历史。
+- `execution-postboot-20261031-062712536/`复用原产物资格化并实际执行：native九组PASS、54 wire/229文件；transport一个场景四调用PASS、4 wire/12文件。exit0/stderr0、零retry、未改source/断言。315包含在462内，前后463观察=462guards+installed EXE。独立runtime语义审查及机械核验仍PENDING，不由日志自证接受；原source reviewer及机械verifier同ID续接。
+- foreground端点67008→67008，owner14652/explorer.exe/WorkerW，属于新boot桌面；不套用旧Warp身份，不恢复焦点。旧23648/51596等不存在，MCP not_started且无stale-force清理。用户亲启MO249740/06:10:53.323974Z，主控同root/BB84自用2重绑后pipeConnected/sidecarReady=true，无profile改动；本worker不查询或操作进程。
+- installed011567…仍0.25，projectWin32 6e202…保持；development0.26本地，不是0.26产品构建/部署。无新Lodge327分布，Task3元数据/group/每调用NearestCell仍未实施候选。下一步主控取独立审查结论；新部署/启动另取许可，不能继承用户重启或3E grant，未来启动先核900秒/9–11分钟保护。3E关闭证明1326bf40…、旧raw/315/462/seal/snapshots不动；本轮仅MD，无source/public合同/Git/MCP/生命周期动作。
+
+## 本地 consumer-data 重启前历史恢复：Core/pure通过，集成结果当时待读回（2026-10-30）
+
+- [3F本地接受入口](../RE/scene-renderer/.superpowers/sdd/readset-3f-core-local-acceptance.md)记录context37（20 qualifier+17 native）及独立ACCEPT_LOCAL_REJECTION_CONTEXT_BOUNDED；旧Core23、SF1八组/203定义、Host10、Measurement9+4分别实际PASS/exit0/stderr0。pure10实际通过且fresh oracle接受ACCEPT_PURE_DIAGNOSTIC_SUMMARY_LOCAL_BOUNDED；pure不是native/JSON/wire证明，517条CASE不是517个测试。
+- [观察勘误](../RE/scene-renderer/.superpowers/sdd/readset-3f-core-observation-corrigendum.md)保留raw：第611行成功清空的bytesSame/flagsSame/guardRestored=FALSE是DEFAULT_UNMEASURED，不升级为通过或失败测量。foreign interface/class、metadata分配失败、AV/invalid-pointer仍SOURCE ONLY。SF1前台330070→66366原因UNKNOWN且未恢复；Host10十组前台不变/边界Warp33168另列。
+- 本地计划与Task2合同已过各自设计门，主控plan/brief不由本次文档改写。Task2B已写SOURCE：五个既有源码/入口+四个新集成测试，固定快照`diag-integration-source-20261030-worker-b01/static-9b403615ced64e1bac7d9102f195efcb/`。CoreImplementation当前d3d8…，新测试宏剔除后与Task1的99f1…正常文本同仅为静态证据。旧“其它source未变”按当时scope保留，不再宣当前401全同；source/project、generated输出、MD与frozen proof分角色核对。
+- 主控交接时首集成构建`diag-integration-build-run-20261030-183226289/`进行中、owned BDS51596，18:37仅主控处理过一次已识别CE提示；无build结论/新测试PASS，source review尚无裁决。本worker不查询/接管进程。development字符串0.26不等现役升级；installed011567f6…仍0.25，主projectWin32保持，shared23648不动。
+- [Task3后续](../RE/scene-renderer/.superpowers/sdd/readset-3f-cell-discovery-followup.md)：无全局group-label index；getter Init与construction duplicate merge分开；lossy light-ID往返、injection attachment失败及全局DiscoveryComplete缺口仍须实测。每调用内discovery exact-container NearestCell复用只是另一个候选，必须在field/winner前清空、保持原逻辑步数预算/逐record计数、预算不足走原walk、winner不缓存；无跨调用缓存/revision或性能结论。
+- 下一步主控核首集成构建结果与独立source审查，再执行对应native/envelope测试；不能用Core/pure通过替代集成。3E已关闭acceptance1326bf40…/raw/seals不改，新部署/生命周期另需许可。现有分支5ffe6038与dirty/Tests、旧renderer、六条ignore规则保护；本轮仅MD，无源码、public合同、构建、MCP、Git或生命周期写入。[四段交接](../RE/scene-renderer/.superpowers/sdd/readset-3f-current-handoff.md)为当前恢复入口。
+
+## 本地 consumer-data 历史开工：3F计划当时独立审查中（2026-10-30较早）
+
+- 当前计划：[3F diagnostics and CELL discovery](../RE/scene-renderer/docs/superpowers/plans/2026-10-30-phase-3f-diagnostics-and-cell-discovery.md)；[源码地图](../RE/scene-renderer/.superpowers/sdd/readset-3f-source-map.md)、[新四段交接](../RE/scene-renderer/.superpowers/sdd/readset-3f-current-handoff.md)为恢复入口。独立计划审查在进行，未批准、未实现、未构建、未进行新Lodge采样；schema/policy仍是agent拟议，不称owner冻结。
+- [3E canonical acceptance](../RE/.opencode/artifacts/bgs-scene-p3e/acceptance.md)及关闭后证明已完成post-docs，acceptance SHA1326bf40fdfa1f3402cacd98757d3b807d860c795309ad815aa101d619a74351。旧handoff/pending不再排队；原证明、seal、raw不改写。3F baseline窗口401当前输入/401冻结副本、928固定项、15文档均保持；本次ROADMAP等四spine是其后获准的新phase文档差异。
+- Task1拟在原静态VALUE资格判断共享路径中保留首个失败literal rule、concrete class与已有member signature的primitive上下文，不另建SDK元数据层、不调用Name/display回调、不放宽guard。Task2拟加optional bounded owned summary，materialization rows与field occurrences分开，预算/截断可说明，原netstrings/hash和默认/false行为保持。不是已可调用的新contract能力。
+- 没有现成全局group-label index。Task3仅做native group-tree与selected-ID逐file exact closure实验，完整owned来源/winner/CELL/flags/outcome等价矩阵及收益均须实证后才考虑生产集成；当前full scan不换。重复cold与最后容器引用释放及Reset生命周期一致，DontCache是磁盘cache-file策略，未选择持久index/cache/TTL。
+- 主控提供的新3F锚点后metadata读数为status PID23648、health responsive=true，仅当次健康观察，无新dirty读回、records或新产品验证。本worker不调用MCP。安装011567f6…和主工程LiteDebug/Win32 6e202c5a…不动；Task4的新候选部署、停更启必须另取明确许可，3E grant不继承。
+- 保持`feat/automation-value-details@5ffe60389433df4aace0e46d6b80005f6f44f482`及全部既有dirty/Tests/untracked。六条已接受err/res卫生规则保留；本轮只有协调MD，无源码、工具、构建、Git、vendor或生命周期变更。下一步主控收取独立计划审查并处理后再派实现，不能以本恢复段冒批准。
+
+## 本地 consumer-data 已关闭基线：0.25有界LIVE校准接受（2026-10-30）
+
+- 唯一接受入口：[3E acceptance](../RE/.opencode/artifacts/bgs-scene-p3e/acceptance.md)，主控标签ACCEPT_WITH_EXCLUSIONS，review SUMMARY不冒fresh oracle ses_e74a0e6a3ffe1rY8lkDmqVLGQr逐字原稿。0.25已部署运行于188file环境，59commands；41回执34completed/7error、682/682检查/10反事实；**post-docs已由MAIN完成**，关闭后的两处注记见`verification-after-main-close.json`。不是whole产品完成，也不是本轮重跑旧验收。
+- 四次full：prepass与record各10005178、9023666candidates、8206physical/7680logical全member0unresolved；acquire19452/18712/19872/18213ms，encode297/298/294/295ms。每次cold7680不能称hotcache。44118copied/1962unsupported推导7353/327行，不是逐行普查；已知只有0005E5A9/adwryos/reached_value_definition_unsupported，其余326未分类，不fallback legacy。原生3477889/3477679编码/hash无raw独立复算。
+- 011567已替换安装工具、73931备份；qualified401/currentWin32与400其它源码保持。Owner已明确授权本轮并警告9–11分钟，PEB900/disk deadline实证、实际ready78.991s，非长预算压力验收。旧53724死态清理先普通stop拒绝，再授权force:true并保留dirty_state_probe_unavailable审计risk；不是零生命周期。现23648有意常驻，末native health/dirty在H1前healthy/0，MO2未重启；H1之后不再查MCP。
+- H1 430固定槽位内容通过，pre-start MO2.ini仅metadata例外（e40bf.../20881内容同，strict false不抹），post-start H0零变；H1 commands188另勘误为files188/commands59，原件不改。851样本只覆盖15分钟/前两full，后3调用无资源coverage；RSS12174221312/private8676712448是整进程非额外heap。sampler101964 deadline退出已OS缺席，不kill/清理daemon。
+- 公共合同`docs/notes/automation-contract/READSET-MEASUREMENT.md`及0.25入口/compat、孤立harness README作窄文档追加；主控.gitignore六条ReadSetSF1/Host/Measurement err/res仅卫生。无源码/发布rN/commit/push/PR/vendor变更。下一3F先source字段拒绝诊断和扫描/物化成本调查，不决定cache/paging/TTL；live未保存/完整field/renderer/其它游戏未接受。旧LOCAL、DFM与待授权记录保持历史。
+
+## 本地 consumer-data 历史恢复：产品qualified，待新部署许可（2026-10-30较早轮次）
+
+- [当前入口](../RE/.opencode/artifacts/bgs-scene-p3e/local-integration-acceptance.md)第0节：owner已答“未保存，按建议恢复”；已知DFM Height/Explicit恢复完成，pas EOL/dproj BOM与3个refs保留，producer仍UNKNOWN。旧来源/处置等待已解除，旧4cd2仍UNQUALIFIED历史，不回填或复用；Task1/2+Task3 LOCAL接受不升级为整个3E。
+- 新资格`.opencode/artifacts/readset-measurement/product-build-run-20261030-032044819/qualified-product-stage/candidate-qualification.json`；candidate EXE011567f6e95bca998d5518f7b51f818d2b0add0f6a827684b45eb842044083b1/56,413,895bytes、AMD64 PE32+、shipping LiteDebugWin64、Success40.7s，无WB宏/测试路径或强制R+/assert override。401 selected inputs非全闭包；未执行/部署，development0.25未作live能力接受。
+- 冻结后主dproj已精确恢复保存的Win32 reference，当前SHA6e202c5a4b0ab63a65ac27f76d0ddb5f24b9899f3eee085a4f2909ebba12c362；其余400输入保持，冻结项目仍Win64。final-win32-restoration03:52:53UTC及BDS95244/sampler112784在03:49:46UTC缺席记录已保留，不改old qualification。
+- 主控本次只读检查：xedit status ready53724是stale，health responsive=false/`xEdit PID is not running:53724`，OS无SF1Edit64.exe/xEdit.exe/53724。MO2 PID67232（creation2026-10-23 02:17:55，canonical D:/Starfield MO2/ModOrganizer.exe）在当次检查正常，绑定Starfield/BB84自用2、broker/sidecar均ready。该交接非native-wire或本worker新检查，不保证未来存活；**MO2不需要重启，不按health提示操作**。
+- 新owner运行许可尚待：备份/替换安装EXE、仅清已消失旧PID的stale MCP状态、同MO2/profile/Data/ownedTBO只读启动，-DontCache/-nobuildrefs、无IKnow/RedPill。DFM恢复许可不包含上述动作；未执行start/stop/restart/save/flush/force。安装工具73931d...未变，无commit/push/release或README/public合同变化。下一门的确切范围见[四段交接](../RE/scene-renderer/.superpowers/sdd/readset-measurement-current-handoff.md)。下文旧暂停状态仅历史。
+
+## 本地 consumer-data 历史恢复：Task3 LOCAL接受，产品qualification暂停（2026-10-30较早轮次）
+
+- [当前限定接受](../RE/.opencode/artifacts/bgs-scene-p3e/local-integration-acceptance.md)承接Task1/2门与fresh oracle `ses_e7563df55ffeLIHulhUJ1DXIsn`的ACCEPT_MEASUREMENT_LOCAL_INTEGRATION_BOUNDED；仅本地集成，不是whole3E/生产MainForm/liveLodge/product execution接受。
+- 测试阶段`.opencode/artifacts/readset-measurement/build-run-20261030-020059688/qualified-stage/`，exeSHA5c3ceadc32af22205c42918f385b520ad1db0a984e867b0285e961a0770102e5；`execution-20261030-020824027/` native9/envelope4实际PASS、exit0/stderr0。green-readback-20261030-020824027-unique核243raw（native17/envelope226）、2441检查/70内存反事实、237JSON/6netstrings；310选定输入非完整依赖闭包。同次Wire raw4598/bf9ef96e...、4470/d3d9bc02...有效，再采集19→18计数不归一化；test-only observer不进shipping。两callback末34字符未留存、mutation/free仅已抵达断言而无每步raw。
+- 产品run `.opencode/artifacts/readset-measurement/product-build-run-20261030-022110761/`：normal shipping LiteDebug/Win64无测试宏、46.9s Success、输出56,413,885bytes/SHA`4cd26cb7d4656527b3fc9accf0ac8a2691bcf70d638bf5bf09c766d48a26d426`，但**UNQUALIFIED，无candidate stage**。02:42先401匹配，后续qualification398同/3漂移；以qualification-drift.json/classification及diff为准，不以早期状态盖过。
+- 三处漂移：xeMainForm.dfm真实Height539→545、561→567等layout与Explicit*移除，非format-only；xeMainForm.pas CRLF归一化文本同但raw异；xEdit.dproj UTF8 BOM+三个本轮units的DCCReference新增，producer UNKNOWN。39976 Confirm正文未读明，02:52只读观察process-unavailable；没有Save/No/Cancel点击，不推断谁保存或关闭。
+- **当前主xEdit.dproj默认仍Win64，尚未恢复。** `before-xEdit.dproj`原Win32/hash68267c3ee112675f8da81c0dcc05fa5f1c9e32166566b40e6dd2073c5fe19d26保全，当时允许的只有Win32→Win64；现在先保护AS-FOUND和before，主控问owner是否本轮手动保存过表单/项目，裁定后才能处理来源与资格。不能自动恢复、rollback或将未解释改动纳入新proof。
+- 安装工具仍3B73931d...未写/未启动，无MCP/shared生命周期；source0.25不是installed upgrade，无发布/commit/push/renderer变更。真实部署/重启/fixture编辑以后另取新许可，不沿用3Bgrant。恢复见[四段交接](../RE/scene-renderer/.superpowers/sdd/readset-measurement-current-handoff.md)；旧null-options生产RED、cold-context/digest proof RED及以下dated状态全部保留，当前LOCAL接受不改判历史。
+
+## 本地 consumer-data 当前恢复：3E依赖门APPROVE_FOR_TASK3（2026-10-29）
+
+- 当前权威：[3E执行审核门](../RE/scene-renderer/.superpowers/sdd/readset-host-execution-review.md)，fresh GPT oracle-alpha `ses_e7626fdf8ffehAFaQmPPqwVFHe`为**APPROVE_FOR_TASK3**。Task1/2依赖足以进入compact measurement源码集成；新implementer现仅SOURCE工作、未构建，尚非Task3实现/执行或3E完工。
+- 实际Core23：`.opencode/artifacts/readset-host/core-run-20261029-151554960/test-stage-20261029-152200006/`，旧十组+八native cold+五collector。实际Host10：`.opencode/artifacts/readset-host/host-run-20261029-170901840/test-stage-20261029-172241000/`，真实隐藏VCL/VT、Jobs/script guard、共享消息锁、self-free RTL线程与doubles分开；没有生产MainForm实例。
+- 实际SF1八组：`.opencode/artifacts/readset-host/sf1-callback-run-20261029-223411308/test-stage-20261029-224037795/`；203生产定义、八组PASS、exit0/stderr0、foreground前后330070，exeSHA`09735d55b1b930709b824737c2b33fcd60bd833af922da46e26c57e26c487de8`。DefineSF1 implementation **含nested runtime callbacks为R-**；Core/parser/guard/tests仍R+/C+，不能称全部runtime R+。实际entry/region/restore诊断保留。
+- 旧E2010仅dpr匿名adapter直接传原Exception/Pointer修复，未放宽断言；F2046/D-/E2010历史不改判也不再当当前阻塞。AS-FOUND两文件格式/ProjectName来源未知，原生内部674465-byte区域与pre-D一致的证据不升级为整个文件同源。40/54/41是声明快照范围，不是全依赖闭包。
+- guard顺序、先pin、unlock前释放临时引用、required检查先于AfterLoad/Assign及失败恢复legacy/warm不reset已由该门核对。真实loader/MainForm/WaitForm/ServeLoop pipe仍需产品构建和运行；SF1图不是实际插件load，Lodge cold/warm成本、真实副作用及measurement/envelope尚未证。不发布新API/版本，不部署现役0.24/PID53724/73931d...，无commit/push/安装；共享更新/重启仍须新权限。
+- [3D canonical acceptance](../RE/.opencode/artifacts/bgs-scene-p3d/acceptance.md)的post-docs已完成，`closeout/post-docs-20261029-gamma-01/`为实际记录；以下旧3D/旧pending段只保留历史。当前入口以此段为准，不重新排3D收尾，也不把Task3SOURCE状态写成完成。实施者持有自己的brief/report，本次只更新协调MD。
+
+## 本地 consumer-data 当前恢复：3D内部owned读集实验限定接受（2026-10-29）
+
+- 当前权威：[3D acceptance](../RE/.opencode/artifacts/bgs-scene-p3d/acceptance.md)及同目录review-accepted，fresh独立oracle-alpha `ses_e79fae968ffelcv37BXbwy02A5`接受`ACCEPT_OWNED_READSET_INTERNAL_EXPERIMENT_BOUNDED`。真实Core构造图→collector→owned消费已实际执行；不是新shipping API/真实插件加载/live原子性。**本轮post-docs仍PENDING**，主控后续核对；旧3B post-docs已关闭，下方旧source-pending/failure状态只作历史。
+- 可信stage `.opencode/artifacts/owned-readset/run-20261029-003821175/test-stage-20261029-004530445/`：exeSHA`e83b3d16f58a05c8d6c3a54618a2e24ea7a4f95427e945adfb7a048528807f01`、LiteDebug/Win64、AMD64 PE32+、R+及两WB测试宏；44warnings保留。旧5+新5组PASS，exit0/stderr0、scope167/167，五新组真实native registry前后保持。
+- 内部行为包含候选先pin、headerless贡献（仍有TES4 child0，只缺本地CELL header）、精确namespace/alias拒绝、selected链与无关引用隔离、native partial winner/清flag反事实、deleted/moved-out、owned在同dirty两次修改及源释放后保持；内层临时引用finalization早于外层unlock。Host admission/锁仍为doubles，off-main-thread仅source，真实VCL facade未接且默认fail-closed。
+- 小图5files/19visits/15pins/13physical matches/9selected=7member+1deleted+1moved-out，36copied/6missing/144payload、4293内部accounting bytes非heap峰值；4127 UTF8字节含measurement，semantic digest另为`3e9538d36fa3a22db7226d4e2f05690b4b1374e8e314504535056026e73ff1a8`。未存raw encoding不能独立重算，pin/resolve0ms非Lodge性能。
+- AT BUILD资格22项=旧17项（2Core测试宏delta+15冻结）+5新readset文件，非全依赖闭包。此次README追加harness段是获准的构建后doc-only delta；CURRENT应为21非MD代码/工程不变+1README差异，旧冻结15项变14非MD+README差异。不能宣current22或current15原字节全同，也不回写旧qualification/snapshots。两个Core新增接缝仍限WB_READSET_TESTS，不改旧shipping getter/GUID。
+- 旧e85因ReadSetTests.dproj非行尾漂移仍UNQUALIFIED，确切actor/time未知；当前ce31f38529d42c3ba11301c7c371ee3421a0c4b3dd1697be3d46906075bbde31 XML用fresh22 baseline重建，不能归责BDS或补造旧hash。旧d241 native失败与各次compiler RED保留，早期implementation报告不改判。
+- 主控另加Tests/Automation/.gitignore的ReadSetTests.err与ReadSetTests.res两条精确生成物规则，仅卫生、不改compiler行为，本worker未碰。现役仍0.24/PID53724/工具73931d7383d370fc1b58960877c8dd11ec22c5ffe3ccd88ae356e7bc76e7fddf，无新部署、verb/contract/version或renderer变更。两仓未提交分支和所有既有dirty/untracked保持，无commit/push/PR/release。
+- [3D plan](../RE/scene-renderer/docs/superpowers/plans/2026-10-28-phase-3d-owned-readset-experiment.md)与[actual readback](../RE/scene-renderer/.superpowers/sdd/owned-readset-readback-report.md)接续下一阶段：完成主控post-docs后，先研究真实host admission并设计只读loaded-graph校准；复杂master映射/liveparse/未保存/并发/完整Lodge成本未证，未决定public API/paging/TTL。任何runtime更新/重启/fixture编辑另取新许可，不延用3B grant。当前MD范围与hash/diff见[closeout](../RE/scene-renderer/.superpowers/sdd/owned-readset-closeout-report.md)。
+
+## 本地 consumer-data 当前恢复：3C调查接受，3D内部原型待执行（2026-10-29）
+
+- 当前调查权威：[3C acceptance](../RE/.opencode/artifacts/bgs-scene-p3c/acceptance.md)，裁决`ACCEPT_CELL_READSET_RECON_BOUNDED`（10-28本地轮次）。这是只读调查接受，不是新采集API、完整membership或scene接受。下文3B及旧pending段保留当时文字；[3B canonical acceptance](../RE/.opencode/artifacts/bgs-scene-p3b/acceptance.md)已记录post-docs完成，不再重开那项待办，旧冻结Win64工具的限定接受继续有效。
+- 实际总体为38条tool-normalized回执（父36+child2）、无业务失败、3条明确业务截断；6个CELL header、9个非空组的元数据合计8219混合signature物理child occurrence，包含覆盖重复，不是8219个已读回对象或唯一REFR，membership仍partial。188loadedfiles减6headerowner的182个其它file按同parent+REFR过滤为0且truncated=false，仅证明这次这个交集没有匹配，不证明全局无headerless贡献者。
+- 来源与身份结论见[source findings](../RE/scene-renderer/.superpowers/sdd/cell-readset-source-findings.md)、[runtime findings](../RE/scene-renderer/.superpowers/sdd/cell-readset-runtime-findings.md)及[readback report](../RE/scene-renderer/.superpowers/sdd/cell-readset-readback-report.md)：headerless Type6 GRUP可被native装载、仅BuildRef警告而不合成CELL；通用来源不能限于master+Overrides。新内部采集须先pin全部loadedfile物理候选，再解析ancestry/global winner及winner当前CELL；旧permissive lookup不能当exact runtimeID，当前检出没有RecordByFormIDStrict，须显式核完整ID/file/signature。
+- 同主线程不等原子性：progress可ProcessMessages、loader是真背景writer、dirty是修改文件计数。non-pumping与host quiescence必须有资格，不能把接口引用或dirty=0当冻结值/一致性token。Full/light真实新引用属于Lodge，medium对照来自另一个PackIn CELL；trigger同CELL覆盖不等迁移，局部occurrence不等globalwinner。正deleted/moved、injected、真实未保存与live一致性仍未验。
+- 当前实施合同：[3D owned-readset experiment](../RE/scene-renderer/docs/superpowers/plans/2026-10-28-phase-3d-owned-readset-experiment.md)；[实现交接](../RE/scene-renderer/.superpowers/sdd/owned-readset-implementation-report.md)说明内部typed owned helper与独立ReadSetTests/native小图，**SOURCE状态，不是3D完成**。初次独立source review两项P2已在源码层修复：不再把整个load order的无关REFR污染目标rows/owned预算，补真实native partial尾项/winner反事实；未凭源码断言执行通过。
+- ReadSet首次BDS LiteDebug/Win64实际FAILED，compiler日志与修改前快照保留。主控本次交接状态为修后源码BDS进行中；本MD worker未查询构建进程或重跑，尚无新可信成功构建/测试结果。本段没有shipping命令、capability/contract bump、公开协议、paging、retention或snapshot schema。
+- 新3D对旧Core的delta仅在`WB_READSET_TESTS`条件路径，BDS行尾归一化另记；实现交接核对其余16项旧依赖未变。新测试源码变化不回写旧17项冻结资格，也不使旧3B已接受exe自动失效。现役PID53724/工具SHA`73931d7383d370fc1b58960877c8dd11ec22c5ffe3ccd88ae356e7bc76e7fddf`保持，consentfalse；本段无部署、生命周期或新增真实运行许可。
+- 下一步由主控完成可信构建、原五组回归和新native图/partial/host-budget组执行及独立复核，再决定3D是否可关闭。真实host facade、loader/reentry、真实未保存、完整Lodge采集耗时/返回大小仍未测；8219组计数及182file filter的17639ms不能替代owned acquisition成本。公开接入/分页/保留策略必须等真实规模测量，不提前冻结接口。两仓既有dirty/untracked保留，无source/test/portable/vendor更动或commit/push/PR/release由本次文档任务产生。
+
+## 本地 consumer-data 当前恢复：3B限定接受（2026-10-28）
+
+- 当前唯一接受入口：[RE 3B acceptance](../RE/.opencode/artifacts/bgs-scene-p3b/acceptance.md)，独立审查`ses_e7bfae404ffeOEvfOSL6vnUsoz`为`ACCEPT_PRECISE_LEAF_READ_BOUNDED`，见同目录`review-accepted.md`。本段开发contract0.24已在Starfield Win64受管只读实例取得限定runtime接受，不是新发布rN、全游戏或全平台支持。**文档后机械核对PENDING**，不提前关闭该收尾项。
+- 计划仍以[跨仓3B plan](../RE/scene-renderer/docs/superpowers/plans/2026-10-28-phase-3b-lossless-leaf-read-proposal.md)为施工权威；当前消费者合同在`docs/notes/automation-contract/VALUE-DETAILS.md`。不另造一份重复计划。下文开工检查点、3A及早期0.23里程碑保留历史，其“当前/待实现/待部署”不是新恢复动作。
+- 五组standalone PASS、0失败/0未运行、exit0/stderr空，证据`.opencode/artifacts/value-details/run-20261028-145354407/test-stage-main/`。产品资格`.opencode/artifacts/value-details/product-run-20261028-145903313/qualified-stage-20261028-150322097/qualification.json`：BDS LiteDebug/Win64、PE AMD64、无test define，产品SHA`73931d7383d370fc1b58960877c8dd11ec22c5ffe3ccd88ae356e7bc76e7fddf`。17项feature source/test/README快照不是全依赖闭包；主工程默认平台已恢复Win32，构建身份取冻结Win64 stage而非后来的默认值。
+- 原工具唯一备份已保全，旧PID97800先clean停止，获准工具原子替换后经原MO2启动PID53724；接受记录为188files、consentfalse、末dirty/unsaved/pending0。有意常驻只读，不为收尾关闭，不save/force/flush或改plugin/profile/MO2。未来操作先重新核身份/状态，不从本记录推断未来仍存活。
+- 实际47tool-normalized回执=41completed+6error，真实12f32+1重复、MODL正文50/载荷51字节、四组默认整个JSON深比较；六错误原样保留（旧/新XSCL缺项、第二椅错误路径、synthetic、container、非法boolean）。负零、存储弧度与显示degree差异获实物支持；错误DATA索引经children发现纠正。不是47成功精确查询、native wire或完整CELL场景。
+- finite f64的17位UCRT/C locale/精确同宽bit验证仅Win64 standalone接受；`f64FiniteTextAvailable`是编译平台布尔，不保证DLL exports。live f64/长inline/实际未保存编辑/其它游戏平台/union/snapshot未接受。原locator可能初始化，新增helper不为资格重建storage。
+- H1在19:27:13–19:27:17UTC核35hash+1absent，32不变、3预期变化为获准工具及与qualified snapshot一致的wbInterface.pas/xEdit.dpr。Data110/cache5/profile/settings/log/四关联/根名称稳定，不宣全VFS/全Data递归或瞬时零写入。原3A证据与旧失败logs不回写。
+- 分支`feat/automation-value-details@5ffe6038`未commit/push/PR/release；bgs `feat/bgs-scene-phase2b-fo4@74d705a3`已有未跟踪renderer成果保持、无vendor更新。本轮MD收尾后主控先做机械核对，随后依证据规划CELL参与者、逐REFR winner/canonical identity与一致性读集，不提前冻结SceneIR/IPC。
+- CE精确信息提示的已有持续授权及两次无焦点BM_CLICK/后续编译证据见[操作恢复记录](../RE/scene-renderer/.superpowers/sdd/progress.md)。仅已识别信息提示的唯一OK，不含条款接受、升级、购买、license变化或未知窗口；未修改AGENTS/memory。
+
+## 历史开工检查点：跨仓 3B（2026-10-28，早于限定接受）
+
+分支`feat/automation-value-details`，base `5ffe6038`；开工前只有既有local ROADMAP修改。Owner已明确授权在备份/fresh clean gate下更新原Starfield工具并仅重启当前只读会话，不含插件/profile写入、save/force、MO2或其它服务生命周期、commit/push/发布。
+
+执行合同：[3B plan](../RE/scene-renderer/docs/superpowers/plans/2026-10-28-phase-3b-lossless-leaf-read-proposal.md)，简报在RE `.superpowers/sdd/value-details-brief.md`。源码证明public span会rebuild、display string可callback，选择两个窄Core stable-copy/strict-inline接缝，不改现有GUID/getter。elements.get opt-in true追加精确payload详情并走metadata-only，省略/false旧路径不变。新contract0.24是拟实现additive开发合同，非发布rN。目前无新代码、构建或runtime接受；旧0.23 daemon仍保留。旧flag实际无valueDetails为缺功能red。
+
+新证据要求：实际helper/guards单测与反例、BDS LiteDebug Win64可信构建、独立代码审查、原Starfield MO2经MCP真实leaf/inline/missing/synthetic/default回归及H0/H1。未保存修改读回、scene union/snapshot不冒已通过。下节3A封存不回写，其待许可与public-only判断由本节覆盖。
+
+## 本地 consumer-data 研究：跨仓 3A（2026-10-28，已接受历史基线）
+
+本节只记录独立场景工具消费者的本地研究，不是下列旧xEdit Phase 3A/15/17的重开或产品发布。当前产品contract仍为`0.23`；本段没有xEdit产品code、build、version、capability或Core变更。本ROADMAP研究文字是local anti-drift账本，不属于upstream payload。
+
+- 实际交付：Starfield真实CELL/REFR的MCP只读关系、响应owner/winner/base/model和显示值探针获`ACCEPT_CELL_READONLY_PROBE`。最终48持久化tool receipts=45completed+3errors，966离线断言含118语义/其中7反事实、42selectors、206稳定inputs；不是48成功记录读取、native wire或原子snapshot。唯一状态和原证据归[RE 3A接受入口](../RE/.opencode/artifacts/bgs-scene-p3a/acceptance.md)，不是本仓新测试或可发布feature。
+- 未知变已知：Lodge CELL `Starfield.esm:0006BB29` master Temporary6826混NAVM/ACHR/REFR、Persistent256；winning header `adwryos.esm`只有Persistent1。根count16/total15含synthetic导航stub。Header winner不能替全child集合，master+winner两份也不证明全参与者已union。两个chair `0014AD65`/`00072EE6`各base到FURN `000307C1`及同一实际model入口，位置显示不同、Z rotation同270.0000；XSCL缺项不造stored1。requestfile不必等于response owner，trigger`0005E5A9`跨override仍同origin实例，ordinal176与fileId3D不互换。
+- 读取面的实际缺口：model是children→一次get对照，不是两次get。当前显示摘要与`NativeValue`有normalize/scale/round源码事实；本段没有script读取NativeValue，不接受raw f32、任意长路径或未保存buffer无损。通用getter扩展仅有[跨仓3B proposal](../RE/scene-renderer/docs/superpowers/plans/2026-10-28-phase-3b-lossless-leaf-read-proposal.md)，未实施、构建、部署或接受。先证明稳定静态definition/public span调用链非修改，再进入getter；ResolvedValueDef动态重解析可能SetToDefault须getter前unsupported，不能事后dirty兜底、开consent或改Core。
+- 安全证明只到H1的08:30:11–08:30:13 UTC物理窗口：30有H0 hash、110 Data顶层元数据/cache5/settings/关联/log保持，之后只追加session元数据，无新record query。记录中PID97800 intentional persistent、consentfalse、mcpModeActivefalse，末dirty0/unsaved0/pending0；不宣MCP强制隔离或全Data/VFS/snapshot。查询均经MCP，无scriptwrite/run/mutate/save/flush/stop/restart。
+- 偏离不可抹去：capture初9CLI误经隐式gitpull wrapper，FETCH_HEAD有窗内写迹；HEAD/ref未见更新和树clean不能证明全任务零Git写，前hash/历史env仍unknown。后续officialexe直调，无回滚/全局修改；细节与限定取证在RE入口链接，不能以本地工作树未变替代零副作用结论。
+- 后续与操作边界：3B只是现有getter上最小additive读出提案，不冻结SceneIR/IPC/CELL union/snapshot。Owner下一真正操作许可是备份并更新Starfield工具、停止/重启当前只读会话，fresh dirty/pending安全仍是前置；现在不执行，不save、改plugin/profile或重启MO2。研究收尾报告见[RE local closeout](../RE/scene-renderer/.superpowers/sdd/cell-readonly-closeout-report.md)。
+
+## Historical release / 0.23 baseline (current consumer state above)
+
+本节以下是既有发布/0.23基线及早期阶段记录；当前本地0.24源码、Starfield限定部署/接受与未完成收尾以顶部3B恢复段为准。旧阶段数字、失败和接受件不倒填。
 
 Packaging-only repair (2026-09-08, owner-authorized): the existing `v4.1.6-automation.9` release now also carries `xEdit.4.1.6-automation.9.zip` and `SHA256SUMS.txt`. The tag, original standalone executable asset, and executable bytes are unchanged; no build or new version was made. The ZIP restores all 172 `Edit Scripts` and 59 `Themes` files directly from the release tag, includes its license, and provides `xEdit.exe` as an explicitly documented byte-identical alias of the existing Win64 `xEdit64.exe` (not a new Win32 build). The unmodified sister-project installer was exercised over real GitHub downloads in artifact-only roots using both latest and explicit-tag selection; all 235 installed files matched the package manifest. This verifies distribution and installation, not a new xEdit/MO2 runtime run. Evidence: `.opencode/artifacts/r9-packaging-repair-20260908/final/publication.json` and `final/post-publication/20260908T172621493483Z/post-publication-report.json`. Future releases must carry the companion directories and satisfy the installer's ZIP/root-binary contract rather than uploading only a bare executable.
 

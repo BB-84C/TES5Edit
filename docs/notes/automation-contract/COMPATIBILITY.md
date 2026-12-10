@@ -15,10 +15,89 @@ This subsystem makes promises along these axes; each axis has its own compatibil
 
 ## Contract Version
 
-Current: **0.23** (accepted lifecycle readback, flush, and script-safety closeout)
+Historical runtime baseline: **0.23** (accepted lifecycle readback, flush, and script-safety closeout).
+
+Current source/runtime diagnostics: **0.26 DEVELOPMENT**. `records.get` retains
+`includeReadSetMeasurement:false` by default, strict opt-in options and a
+measurement-only result. Existing omitted/false behavior remains unchanged.
+True requires ten explicit budgets and six relative DATA paths, returns no full
+rows or retention handle, and separates membership/discovery/field completeness.
+The dedicated envelope/encoding budget errors and native incomplete-result/field
+reasons are documented in [READSET-MEASUREMENT.md](READSET-MEASUREMENT.md).
+
+0.26 adds `readSetMeasurementOptions.includeDiagnostics` (JSON boolean, default
+false) and `diagnosticOptions`. True requires exactly three positive JSON integer
+budgets: maxGroups <=64, maxSamplesPerGroup <=4, maxBytes <=9223372036854775807.
+False/omitted never inspects the nested options. New keys require the live
+`supports.readSetMeasurement.diagnostics` descriptor; older strict parsers need
+not accept them. Diagnostic counts describe committed materialization/field
+events, not unique failed records. Retention/accounting is independent of base
+OwnedBytes, encoding and heap; completeness and omitted-event counts remain
+explicit. Neither the original netstrings-v1 byte stream nor its hashes change.
+The full response-envelope budget still covers added diagnostic JSON.
+
+The bundled MCP digest may expect 0.23 while the daemon reports 0.26. These are
+different version surfaces; clients must inspect daemon capabilities. No new
+verb, SDK GUID, save/flush contract, jobs membership or published release rN is
+implied by this extension.
+
+Acceptance is bounded to the observed Starfield Win64 session and its 188-file
+population, with field, resource-window and lifecycle exclusions. It is not
+general all-game support, live unsaved-edit or renderer acceptance, and does not
+change release rN. Live diagnostic semantics have bounded acceptance, while
+mechanical live-receipt and post-documentation verification remain pending
+separately. Profile-content protection failed in the observed launch chain;
+no-consent and clean xEdit dirty state do not establish an unchanged surrounding
+environment. MO2 may persist its own configuration, and an outer requested
+profile need not force the organizer's active profile. Verify both sources;
+the exact writer and remediation remain unproven.
+
+Previous source declaration: **0.24 DEVELOPMENT**, with bounded Starfield Win64
+read-only runtime acceptance on 2026-10-28. This additive opt-in extension is not
+a published release or general all-game/all-platform upgrade. The stability
+table above and historical sections below retain their 0.23 baseline meaning.
+
+### 0.24 DEVELOPMENT: exact leaf payload reads
+
+- Adds JSON boolean `includeValueDetails` to `elements.get`, default `false`,
+  and the descriptor `supports.elementValueDetails`.
+- Omitted/false keeps the legacy factory and parent-navigation path. True uses
+  a separate metadata-only path and adds `result.valueDetails`; it intentionally
+  omits optional `shortName`, `value`, `summary`, and `editValue`. Clients opting
+  in must not require those display fields or interpret raw angles as degrees.
+- In that true path, `includeParents:true` returns identity-only native
+  containment parents, not the legacy linked-field fallback or display summaries.
+- Adds four feature-specific error codes with their own details. Existing script
+  lifecycle codes, jobs, and save contracts are not changed by this extension.
+- Supports only qualified stable physical f32/f64 and plain variable byte-NUL
+  inline strings. Dynamic definitions and localized text are not supported.
+- Finite f64 text now requires the system UCRT AMD64 codec with a local C numeric
+  locale and exact bit verification, with no RTL fallback. The f32 path remains
+  unchanged; nonfinite f64 bit reporting bypasses the codec. Additive descriptor
+  fields are `f64FiniteTextBackend` and `f64FiniteTextAvailable`. The latter
+  reflects the compile platform only, not successful DLL/export discovery.
+- Codec creation failures have `value_details_unsupported` reasons. Failed
+  numeric conversions keep `value_details_invalid_payload` / `float_roundtrip`
+  and add `details.numeric` diagnostics; candidate text does not replace exact
+  payload-bit authority. See the complete reason/field catalog in VALUE-DETAILS.
+- Current-payload authority does not imply original-file bytes, persistence,
+  scene completeness, or atomic multi-request consistency.
+
+See [VALUE-DETAILS.md](VALUE-DETAILS.md) for the implemented source schema and
+[examples/07-value-details-development.md](examples/07-value-details-development.md)
+for illustrative examples and the bounded acceptance matrix. Five standalone
+groups passed on Win64; live evidence covers 12 distinct f32 leaves plus a
+repeat, one model string and four old/new default-response comparisons, with
+six errors retained. Finite-f64 text has Win64 standalone evidence only. Live
+f64, long inline strings, unsaved edits, other games/platforms and scene
+union/snapshot remain outside acceptance. Post-documentation mechanical
+verification is pending. No historical capture has been relabelled as 0.24
+evidence, and illustrative examples have not become captures.
 
 ### Additive history
 
+- **0.26 DEVELOPMENT** — opt-in owned rejection summaries, explicit diagnostic retention budgets and completeness, unchanged base encoding/default behavior.
+- **0.25 DEVELOPMENT** — bounded SF1 CELL readset measurement and owned samples.
 - 0.6: Phase 6A jobs/file-hygiene
 - 0.7-0.9: Phase 6B/6C/6D + 6E freeze
 - 0.10: Phase 12 (Starfield .esp write enablement)

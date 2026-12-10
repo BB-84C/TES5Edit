@@ -1,14 +1,49 @@
 # Automation CLI Contract Reference
 
-This reference freezes the wrapper-facing contract proven so far from preserved xEdit automation artifacts. JSON examples are linked to their source captures in `examples/` and are checked by the automation contract drift checker.
+This reference distinguishes the accepted wrapper-facing contract from explicitly
+marked development additions. Historical JSON examples retain their capture
+links in `examples/`. Source-derived development examples are not runtime captures
+and must not be counted as acceptance evidence.
 
 ## Versioning
 
-- Current `contractVersion`: `0.23`, accepted on the FO4 MO2-backed harness.
+- Historical runtime baseline: `contractVersion: "0.23"`, accepted on the FO4 MO2-backed harness.
+- Current source and bounded Starfield Win64 live diagnostics declare
+  `contractVersion: "0.26"`. The 0.25 `records.get.includeReadSetMeasurement`
+  surface is extended with optional owned rejection summaries. Measurement and
+  diagnostics have separate budgets and completeness; the original netstrings
+  encoding/hashes remain unchanged. See [READSET-MEASUREMENT.md](READSET-MEASUREMENT.md).
+  This is not a release, full-field/unsaved-edit/renderer acceptance, or proof that
+  the entire startup environment remained unchanged. Mechanical live-receipt
+  verification is pending separately from bounded semantic acceptance.
+- The preceding `contractVersion: "0.24"` added the
+  `elements.get.includeValueDetails` extension. **DEVELOPMENT: bounded Starfield
+  Win64 runtime acceptance on 2026-10-28, not a published release or general
+  all-platform acceptance.** See [Value details](VALUE-DETAILS.md) for the source
+  contract and [development examples](examples/07-value-details-development.md).
 - Client rule: ignore unknown keys on objects and arrays unless a later contract version explicitly says otherwise.
 - `supports.jobs.kinds` is frozen byte-for-byte across the `0.7` to `0.8` delta. The script-execution descriptors are adjacent to the job-kind list; script execution is not added to `jobs.*`.
 
 ## Capability discovery
+
+For measurement, discover `result.supports.readSetMeasurement` and require the
+returned `readSetMeasurement.resultMarker`. Omitted/false keeps legacy
+`records.get`; true does not return legacy record summaries or full row data.
+
+For 0.26 diagnostics, also discover `supports.readSetMeasurement.diagnostics` and
+its `owned-rejection-summary-v1` profile. Within measurement options,
+`includeDiagnostics` is a JSON boolean defaulting to false. True requires a
+non-null `diagnosticOptions` object with strict positive integer budgets:
+`maxGroups<=64`, `maxSamplesPerGroup<=4`, `maxBytes<=9223372036854775807`.
+False/omitted does not inspect that nested object. Read event populations,
+retention omissions and independent accounting from the dedicated contract;
+diagnostic events are not distinct failed records.
+
+The bundled MCP digest's expected 0.23 baseline is separate from the live daemon
+contract. Discover capabilities rather than inferring 0.26 support from the
+wrapper digest. Read-only daemon consent/dirty state also does not certify MO2
+profile persistence or force the organizer's active profile; startup provenance
+and profile-file changes require their own evidence.
 
 Call `system.capabilities` before assuming wrapper behavior. Script-execution
 fields to key on under `result.supports.scripts.execution` are:
@@ -49,6 +84,21 @@ The frozen `supports.jobs.kinds` list remains:
 10. `cleaning.sort_and_clean_masters`
 
 See `examples/01-capabilities.md` for the source-linked response.
+
+## `elements.get` value details (0.24 DEVELOPMENT)
+
+Optional `includeValueDetails` is a JSON boolean, default `false`. Omitted/false
+uses the existing element response factory unchanged. True adds `valueDetails`
+but deliberately uses a metadata-only object: optional `shortName`, `value`,
+`summary`, and `editValue` are omitted, not populated with raw storage values.
+Stored angle radians must not be confused with the legacy degree display.
+
+The supported subset is stable physical f32/f64 or plain variable byte-NUL
+inline-string leaves. Read the [complete request, result, error, budget and
+capability contract](VALUE-DETAILS.md) before using this opt-in. Its authority is
+the current element payload, not original file bytes or a consistent scene
+snapshot. Discover it through `result.supports.elementValueDetails`; a successful
+request alone does not prove that an older daemon recognized the new argument.
 
 ## Locator semantics (0.22)
 
@@ -716,6 +766,12 @@ The default is `false`; omitting it preserves the pre-0.19 response shape.
 
 When requested, the addressed record or returned entry includes
 `relations.parents`. Entries reuse the standard shallow record summary shape:
+
+The following describes the existing default read path. The development
+`elements.get` path with `includeValueDetails:true` instead emits identity-only
+parents from the resolved owner's native containment chain, without the linked
+CELL Worldspace fallback. Its exact scope and bounds are documented in
+[Value details](VALUE-DETAILS.md#includeparents-in-the-opt-in-path).
 
 ```json
 {
