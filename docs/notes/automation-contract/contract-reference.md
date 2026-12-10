@@ -888,6 +888,33 @@ records return an explicitly empty `parents: []` when requested. If
 - `ordering: "nearest-first"`
 - `relationKey: "parents"`
 
+## 0.32 — grid mode merges every CELL of a grid
+
+Starfield stores one exterior grid coordinate across more than one CELL record (its persistent and
+temporary halves are separate records with the same XCLC pair). Asking the worldspace block tree for
+"the cell of grid [x, y]" therefore returns only one of them and silently undercounts: Eleos Retreat
+grid `[0,0]` is `001711D9` (3392 references) plus `001711F2` (57), so the old reply said 3392 while
+the grid actually holds 3449.
+
+`cell.references` in WRLD+grid mode now walks the worldspace, collects **every** CELL whose `XCLC`
+matches the requested pair, and concatenates their references in worldspace order. When more than one
+cell contributes, the reply carries the breakdown:
+
+```json
+{"grid":{"pair":[0,0],"cellCount":2,
+         "cells":[{"file":"Starfield.esm","formId":"001711D9","signature":"CELL",
+                   "editorId":"SettleEleosRetreatExt06","referenceCount":3392},
+                  {"file":"Starfield.esm","formId":"001711F2","signature":"CELL",
+                   "referenceCount":57}]},
+ "cell":{"file":"Starfield.esm","formId":"001711D9","editorId":"SettleEleosRetreatExt06", ...},
+ "total":3449}
+```
+
+`cell` stays the primary contributor (the first cell with references), `grid.cells` lists every
+contributor with its own count, and `offset`/`limit` page across the merged list. Worldspaces whose
+cells carry no readable `XCLC` keep the previous block-tree lookup as a fallback, so TES5 and FO4
+answers (one CELL per grid) are unchanged: FO4 `0000003C` grid `[0,0]` still returns 1151.
+
 ## 0.31 — decoded VHGT rows, strict arguments
 
 Two fixes driven by consumer reports:

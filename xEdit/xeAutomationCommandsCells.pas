@@ -45,6 +45,7 @@ const
 
 type
   TxeCellRefList = array of IwbMainRecord;
+  TxeCellList = array of IwbMainRecord;
 
 // Reject arguments the command does not understand instead of silently ignoring them: a typo in
 // a switch name otherwise produces a successful-looking reply with the requested data missing.
@@ -189,6 +190,67 @@ begin
   ATarget.B['present'] := Assigned(lX) or Assigned(lY) or Assigned(lZ);
 end;
 
+function xeCellElementInt(const AElement: IwbElement): Integer;
+begin
+  Result := 0;
+  if not Assigned(AElement) then
+    Exit;
+  Result := AElement.NativeValue;
+end;
+
+// Exterior CELLs carry their grid coordinate in XCLC. Starfield splits one grid into several CELL
+// records (persistent/temporary halves), so a caller that only asks the block tree for "the" cell
+// of a grid silently loses the other half.
+function xeCellGridCoord(const ACell: IwbMainRecord; var AX, AY: Integer): Boolean;
+var
+  lXclc, lX, lY: IwbElement;
+begin
+  Result := False;
+  if not Assigned(ACell) then
+    Exit;
+  lXclc := xeCellChildByPath(ACell, 'XCLC');
+  if not Assigned(lXclc) then
+    Exit;
+  lX := xeCellChildByPath(lXclc, 'X');
+  lY := xeCellChildByPath(lXclc, 'Y');
+  if (not Assigned(lX)) or (not Assigned(lY)) then
+    Exit;
+  AX := xeCellElementInt(lX);
+  AY := xeCellElementInt(lY);
+  Result := True;
+end;
+
+procedure xeCellCollectGridCells(const AGroup: IwbGroupRecord; ADepth, AX, AY: Integer;
+  var AList: TxeCellList);
+var
+  i, lX, lY: Integer;
+  lElement: IwbElement;
+  lSubGroup: IwbGroupRecord;
+  lRecord: IwbMainRecord;
+begin
+  if (not Assigned(AGroup)) or (ADepth > xeCellRefsMaxGroupDepth) then
+    Exit;
+  for i := 0 to Pred(AGroup.ElementCount) do begin
+    lElement := AGroup.Elements[i];
+    if not Assigned(lElement) then
+      Continue;
+    if Supports(lElement, IwbGroupRecord, lSubGroup) then begin
+      xeCellCollectGridCells(lSubGroup, ADepth + 1, AX, AY, AList);
+      Continue;
+    end;
+    if not Supports(lElement, IwbMainRecord, lRecord) then
+      Continue;
+    if not SameText(lRecord.Signature, 'CELL') then
+      Continue;
+    if not xeCellGridCoord(lRecord, lX, lY) then
+      Continue;
+    if (lX <> AX) or (lY <> AY) then
+      Continue;
+    SetLength(AList, Length(AList) + 1);
+    AList[Pred(Length(AList))] := lRecord;
+  end;
+end;
+
 procedure xeCellCollectGroup(const AGroup: IwbGroupRecord; ADepth: Integer;
   const AMaxRefs: Integer; var AList: TxeCellRefList; var AScanned: Integer;
   var ATruncated: Boolean);
@@ -234,8 +296,12 @@ var
   lGrid: TwbGridCell;
   lGridPair: TJsonArray;
   lRefs: TxeCellRefList;
+  lCells: TxeCellList;
+  lPerCellCounts: array of Integer;
+  lCellIndex, lCellStart: Integer;
   lRefsArray: TJsonArray;
-  lRefObject, lBaseObject: TJsonObject;
+  lRefObject, lBaseObject, lCellObject: TJsonObject;
+  lCellsArray: TJsonArray;
   lOffset, lLimit, lMaxRefs, lScanned, i, lTotal, lLast: Integer;
   lTruncated: Boolean;
   lFormID, lSignature, lBaseFormID, lXlkr, lCellName: string;
@@ -263,9 +329,19 @@ begin
         'Automation cell.references needs a WRLD record when grid is given');
     lGrid.x := Integer(lGridPair.L[0]);
     lGrid.y := Integer(lGridPair.L[1]);
-    lCell := lRecord.ChildByGridCell[lGrid];
-    if not Assigned(lCell) then
+    SetLength(lCells, 0);
+    xeCellCollectGridCells(lRecord.ChildGroup, 0, lGrid.x, lGrid.y, lCells);
+    if Length(lCells) = 0 then begin
+      // Fall back to the block-tree lookup for worldspaces whose cells carry no readable XCLC.
+      lCell := lRecord.ChildByGridCell[lGrid];
+      if Assigned(lCell) then begin
+        SetLength(lCells, 1);
+        lCells[0] := lCell;
+      end;
+    end;
+    if Length(lCells) = 0 then
       raise xeAutomationRecordNotFound(lFile.FileName, lRecord.LoadOrderFormID.ToString(False));
+    lCell := lCells[0];
   end else begin
     lCell := lRecord;
     if not SameText(lCell.Signature, 'CELL') then
@@ -303,11 +379,18 @@ begin
       'Automation cell.references maxRefs must be 1..%d', [xeCellRefsMaxMaxRefs]));
 
   SetLength(lRefs, 0);
+  SetLength(lPerCellCounts, Length(lCells));
   lScanned := 0;
   lTruncated := False;
-  lGroup := lCell.ChildGroup;
-  if Assigned(lGroup) then
-    xeCellCollectGroup(lGroup, 0, lMaxRefs, lRefs, lScanned, lTruncated);
+  for lCellIndex := 0 to Pred(Length(lCells)) do begin
+    lCellStart := Length(lRefs);
+    lGroup := lCells[lCellIndex].ChildGroup;
+    if Assigned(lGroup) then
+      xeCellCollectGroup(lGroup, 0, lMaxRefs, lRefs, lScanned, lTruncated);
+    lPerCellCounts[lCellIndex] := Length(lRefs) - lCellStart;
+    if lTruncated then
+      Break;
+  end;
 
   Result := TJsonObject.Create;
   try
@@ -325,6 +408,21 @@ begin
     if AArgs.Contains('grid') then begin
       Result.O['grid'].A['pair'].Add(lGrid.x);
       Result.O['grid'].A['pair'].Add(lGrid.y);
+      // Starfield can split one grid across several CELL records; report each contributor so a
+      // consumer can tell "the grid has 3449 references" from "one of its cells has 3392".
+      if Length(lCells) > 1 then begin
+        lCellsArray := Result.O['grid'].A['cells'];
+        Result.O['grid'].I['cellCount'] := Length(lCells);
+        for lCellIndex := 0 to Pred(Length(lCells)) do begin
+          lCellObject := lCellsArray.AddObject;
+          lCellObject.S['file'] := lCells[lCellIndex]._File.FileName;
+          lCellObject.S['formId'] := lCells[lCellIndex].LoadOrderFormID.ToString(False);
+          lCellObject.S['signature'] := lCells[lCellIndex].Signature;
+          if Trim(lCells[lCellIndex].EditorID) <> '' then
+            lCellObject.S['editorId'] := lCells[lCellIndex].EditorID;
+          lCellObject.I['referenceCount'] := lPerCellCounts[lCellIndex];
+        end;
+      end;
     end;
     Result.I['scannedElements'] := lScanned;
     Result.I['total'] := Length(lRefs);
