@@ -888,6 +888,21 @@ records return an explicitly empty `parents: []` when requested. If
 - `ordering: "nearest-first"`
 - `relationKey: "parents"`
 
+## 0.33 — rotation unit is declared in the reply
+
+`cell.references` has always reported `rotation` in **degrees** (xEdit's angle type converts the
+stored radians on read), but a consumer had to know that from prose. Every reply now states it:
+
+- top level: `"rotationUnit": "degrees"` — applies to every `references[].rotation`;
+- per vector: `"rotation": {"x":0.0,"y":0.0,"z":205.7715,"present":true,"unit":"degrees"}`.
+
+Values are unchanged, so an existing consumer that already converts degrees to radians keeps working;
+it just no longer has to guess. Do not convert twice — one `deg2rad` per rotation, at the point where
+the scene package is built.
+
+Other commands were audited: `terrain.land_layers` exposes no angle (LAND layers, VTXT opacity and
+VHGT heights are scalars), and no other automation command emits a rotation.
+
 ## 0.32 — grid mode merges every CELL of a grid
 
 Starfield stores one exterior grid coordinate across more than one CELL record (its persistent and
@@ -1003,9 +1018,11 @@ Load-bearing properties:
    `Architecture\Farmhouse\Interior\FarmIntInnWall01.nif` with author casing; `modelLogical`
    prefixes `meshes/`, lower-cases it and uses forward slashes so asset resolvers can consume it
    directly. Both are empty strings when the base has no model.
-3. **Transforms are the raw DATA values.** `position`/`rotation` are the REFR DATA floats exactly
-   as stored (rotation in radians, no conversion to degrees); `present` reports whether the
-   sub-structure existed at all. Denormal residues below 1e-3 are clamped to 0 so the emitted JSON
+3. **Transforms are what xEdit exposes.** `position` numbers are scene units, `rotation` numbers are
+   **degrees** — `TwbFloatAngle` (`wbFloatAngle`) converts the stored radians to degrees in
+   `NativeValue`, and the daemon deliberately does not convert back, so consumers get the same numbers
+   xEdit shows in its UI (e.g. `z: 205.7715`). Do not multiply by `180/pi` again. `present` reports
+   whether the sub-structure existed at all. Denormal residues below 1e-3 are clamped to 0 so the emitted JSON
    never needs exponent notation (see the note below).
 4. **Flags are separate booleans.** `initiallyDisabled` is the record's Initially Disabled flag and
    `deleted` its Deleted flag; `XLKR` is emitted as `xlkr` when the game has it (FO4/Starfield).
@@ -1020,6 +1037,10 @@ and Starfield interior cells are verified in the same run.
 
 Failure codes: `invalid_request` (bad args, non-CELL record without grid, non-WRLD with grid,
 inverted paging), `record_not_found` (the addressed record or the grid cell does not resolve).
+
+Unit note (2026-12-10): an earlier revision of this section said rotation was in radians. That was
+wrong — the values are degrees, as xEdit's angle type exposes them. Behaviour is unchanged; only the
+documentation was corrected, and no contract version bump was needed for a text fix.
 
 ## `terrain.land_layers` — batch LAND reads (0.29)
 

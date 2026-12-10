@@ -431,6 +431,9 @@ begin
         end;
       end;
     end;
+    // xEdit exposes angles in degrees (TwbFloatAngle); state the unit explicitly so a consumer
+    // never has to guess, and never converts twice.
+    Result.S['rotationUnit'] := 'degrees';
     Result.I['scannedElements'] := lScanned;
     Result.I['total'] := Length(lRefs);
     Result.I['offset'] := lOffset;
@@ -480,6 +483,7 @@ begin
 
       xeCellWriteVector(lRefObject.O['position'], lRefs[i], 'Position');
       xeCellWriteVector(lRefObject.O['rotation'], lRefs[i], 'Rotation');
+      lRefObject.O['rotation'].S['unit'] := 'degrees';
 
       lScale := 1.0;
       if Assigned(xeCellChildByPath(lRefs[i], 'XSCL')) then

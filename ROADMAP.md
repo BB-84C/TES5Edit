@@ -1707,6 +1707,14 @@ Impact on later phases:
 - Callers no longer need a follow-up `elements.copy_child_to` for MHDT; `copyRecordBody:true` is enough for a WRLD override. `Large References`/RNAM still stays out by CK rule.
 - The x64 LiteDebug build is the deployed artifact; serve mode suppresses upstream's "you started the 64bit version" prompt, so x64 is safe for SSE automation but a GUI/manual run on SSE would show it.
 
+## Rotation unit declared (contract 0.33, 2026-12-10)
+
+`cell.references` reported `rotation` in degrees but the contract text said radians, and consumers
+split on it: godot-product converted degrees to radians and got FO4 orientation right, while others
+read the prose. The values stay as they are (degrees, xEdit's angle representation); the reply now
+declares the unit so nobody has to guess — top-level `rotationUnit: "degrees"` plus a `unit` field in
+every rotation vector. Audited the other commands: `terrain.land_layers` carries no angle.
+
 ## Starfield exterior grids + grid merge (contract 0.32, 2026-12-10)
 
 Starfield worldspaces hang off planets, so the WRLD for a given place is not guessable by formId: the

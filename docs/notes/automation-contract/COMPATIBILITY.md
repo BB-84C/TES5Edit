@@ -416,6 +416,18 @@ the requested grid (Starfield splits one grid across records) and reports `grid.
 `grid.cells[].referenceCount`; `total` is the merged count. Single-cell worldspaces (TES5, FO4) return
 the same numbers as 0.31.
 
+## 0.32 — documentation correction: rotation is degrees
+
+`cell.references` has always reported `rotation` in degrees (xEdit's angle type exposes degrees), but
+the 0.30 section of the contract reference claimed radians. The text is corrected; no behaviour change
+and no version bump.
+
+## 0.33 — rotation unit is declared
+
+`cell.references` replies now carry `rotationUnit: "degrees"` at the top level and `unit: "degrees"`
+inside each rotation vector. Values are unchanged; the field only removes the ambiguity that made one
+consumer convert twice and another not at all. No other command emits an angle.
+
 ## What stays additive
 
 - New fields under `supports.*` subtrees.
