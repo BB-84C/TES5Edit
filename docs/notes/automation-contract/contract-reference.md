@@ -888,6 +888,50 @@ records return an explicitly empty `parents: []` when requested. If
 - `ordering: "nearest-first"`
 - `relationKey: "parents"`
 
+## 0.37 — a whole light list in one call, and resolved cell lighting
+
+`cell.references {includeLightRadius:true}` is now enough to build a cell's light list without walking
+each light's elements.
+
+**TES5/FO4 references gain `baseLight`** (the `LIGH` prototype's `DATA`), beside the existing
+`lightRadius` (`XRDS`, `abs(value)`):
+
+```json
+"lightRadius": {"present": true, "value": -260.991913, "unit": "native BU"},
+"baseLight": {"fadeTime": -1.0, "radius": 512.0, "color": [0.776471, 0.635294, 0.392157],
+              "flags": 9, "flagsBinary": "1001", "nearClip": 1.0,
+              "flicker": {"period": 0.0033, "intensityAmplitude": 0.4, "movementAmplitude": 16.0},
+              "value": 0.0, "weight": 0.0}
+```
+
+`color` is 0..1 (authored byte/255). `flags` is the record's raw bitfield — for TES5 that is
+`0x1 Dynamic`, `0x8 Flicker`, `0x100 Shadow Spotlight`, `0x400 Shadow Omnidirectional` (9 =
+Dynamic+Flicker, 4105 = Dynamic+Flicker+Shadow Omnidirectional); `flagsBinary` keeps xEdit's own
+rendering of the same word. Fields whose definition depends on flags (falloff vs inverse-square, FOV vs
+size, flicker) appear only when the record carries them.
+
+**The reply now carries `cellLighting`** (interior cells), resolving `CELL\XCLL` against its lighting
+template instead of handing back only the raw block:
+
+```json
+"cellLighting": {
+  "local":     {"ambient": [...], "directionalColor": [...], "fogColorNear": [...], "fogNear": 0.0,
+                "fogFar": 4000.0, "fogMax": 1.0, "fogPower": 1.0, "fogClipDistance": 0.0,
+                "directionalRotationXY": 0, "directionalRotationZ": 150, "directionalFade": 0.0,
+                "fogColorFar": [...], "lightFadeBegin": 0.0, "lightFadeEnd": 0.0},
+  "template":  {"file": "Skyrim.esm", "formId": "000A1196", "editorId": "FarmLightingTemplate",
+                "values": {... same shape ...}},
+  "effective": {... same shape, with inherited fields taken from the template ...},
+  "inheritsMask": 0,
+  "templateResolved": true
+}
+```
+
+`effective` applies the XCLL `Inherits` flag word (`inheritsMask`): a set bit means that field comes from
+the template. `000133C6` inherits nothing (`inheritsMask 0`), so its `effective` equals `local`. A cell
+with no `XCLL` emits no `cellLighting` block. Everything here is emitted only when
+`includeLightRadius:true`, so the plain reply is unchanged.
+
 ## 0.36 — Starfield light parameters and override diffs
 
 **`cell.references` `includeLightRadius` now covers Starfield.** In TES5/FO4 the radius is the

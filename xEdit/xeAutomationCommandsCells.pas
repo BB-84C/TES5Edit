@@ -176,6 +176,21 @@ begin
     Result := xeCellSafePathValue(ABase, 'Model\MOD2');
 end;
 
+function xeCellStructChildByName(const AElement: IwbElement; const AName: string): IwbElement;
+var
+  lContainer: IwbContainer;
+  i: Integer;
+begin
+  Result := nil;
+  if not Assigned(AElement) then
+    Exit;
+  if not Supports(AElement, IwbContainer, lContainer) then
+    Exit;
+  for i := 0 to Pred(lContainer.ElementCount) do
+    if Assigned(lContainer.Elements[i]) and SameText(lContainer.Elements[i].Name, AName) then
+      Exit(lContainer.Elements[i]);
+end;
+
 function xeCellStructChild(const AElement: IwbElement; const AIndex: Integer): IwbElement;
 var
   lContainer: IwbContainer;
@@ -198,6 +213,261 @@ begin
   lChild := xeCellStructChild(AElement, AIndex);
   if Assigned(lChild) then
     Result := xeCellSafeFloat(xeCellElementFloat(lChild));
+end;
+
+function xeCellRound6(const AValue: Double): Double;
+begin
+  // JsonDataObjects writes invalid JSON for exponent-notation floats, so every float this command
+  // emits is rounded to a fixed number of decimals before it reaches the encoder.
+  Result := Round(AValue * 1000000) / 1000000;
+end;
+
+function xeCellLightKey(const AName: string; const ALightMode: Boolean): string;
+begin
+  // Normalised names shared by the cell lighting block (CELL\XCLL and LGTM\DATA) and the LIGH base
+  // data block. Anything not listed is skipped rather than dumped raw: the point of this command is a
+  // ready-to-consume light list, not another element tree.
+  Result := '';
+  if SameText(AName, 'Ambient Color') then Result := 'ambient'
+  else if SameText(AName, 'Directional Color') then Result := 'directionalColor'
+  else if SameText(AName, 'Fog Color Near') then Result := 'fogColorNear'
+  else if SameText(AName, 'Fog Color Far') then Result := 'fogColorFar'
+  else if SameText(AName, 'Fog Near') then Result := 'fogNear'
+  else if SameText(AName, 'Fog Far') then Result := 'fogFar'
+  else if SameText(AName, 'Fog Max') then Result := 'fogMax'
+  else if SameText(AName, 'Fog Power') then Result := 'fogPower'
+  else if SameText(AName, 'Fog Clip Distance') then Result := 'fogClipDistance'
+  else if SameText(AName, 'Fog Clip Dist') then Result := 'fogClipDistance'
+  else if SameText(AName, 'Directional Rotation XY') then Result := 'directionalRotationXY'
+  else if SameText(AName, 'Directional Rotation Z') then Result := 'directionalRotationZ'
+  else if SameText(AName, 'Directional Fade') then Result := 'directionalFade'
+  else if SameText(AName, 'Light Fade Begin') then Result := 'lightFadeBegin'
+  else if SameText(AName, 'Light Fade End') then Result := 'lightFadeEnd'
+  else if SameText(AName, 'Specular') then Result := 'specular'
+  else if SameText(AName, 'Fresnel Power') then Result := 'fresnelPower'
+  else if SameText(AName, 'Start') then Result := 'lightFadeBegin'
+  else if SameText(AName, 'End') then Result := 'lightFadeEnd'
+  else if ALightMode and SameText(AName, 'Time') then Result := 'fadeTime'
+  else if ALightMode and SameText(AName, 'Radius') then Result := 'radius'
+  else if ALightMode and SameText(AName, 'Color') then Result := 'color'
+  else if ALightMode and SameText(AName, 'Flags') then Result := 'flags'
+  else if ALightMode and SameText(AName, 'Falloff Exponent') then Result := 'falloffExponent'
+  else if ALightMode and SameText(AName, 'Inverse Square Falloff') then Result := 'falloffExponent'
+  else if ALightMode and SameText(AName, 'FOV') then Result := 'fov'
+  else if ALightMode and SameText(AName, 'Size') then Result := 'fov'
+  else if ALightMode and SameText(AName, 'Near Clip') then Result := 'nearClip'
+  else if ALightMode and SameText(AName, 'Flicker Effect') then Result := 'flicker'
+  else if ALightMode and SameText(AName, 'Period') then Result := 'period'
+  else if ALightMode and SameText(AName, 'Intensity Amplitude') then Result := 'intensityAmplitude'
+  else if ALightMode and SameText(AName, 'Movement Amplitude') then Result := 'movementAmplitude'
+  else if ALightMode and SameText(AName, 'Value') then Result := 'value'
+  else if ALightMode and SameText(AName, 'Weight') then Result := 'weight';
+end;
+
+function xeCellColorBound(const AElement: IwbElement): Boolean;
+begin
+  Result := Assigned(xeCellStructChildByName(AElement, 'Red')) and
+            Assigned(xeCellStructChildByName(AElement, 'Green')) and
+            Assigned(xeCellStructChildByName(AElement, 'Blue'));
+end;
+
+procedure xeCellWriteColor(const ATarget: TJsonObject; const AName: string; const AElement: IwbElement);
+var
+  lColor: TJsonArray;
+  lRed, lGreen, lBlue: IwbElement;
+begin
+  lRed := xeCellStructChildByName(AElement, 'Red');
+  lGreen := xeCellStructChildByName(AElement, 'Green');
+  lBlue := xeCellStructChildByName(AElement, 'Blue');
+  if not (Assigned(lRed) and Assigned(lGreen) and Assigned(lBlue)) then
+    Exit;
+  lColor := ATarget.A[AName];
+  lColor.Add(xeCellRound6(xeCellElementFloat(lRed) / 255));
+  lColor.Add(xeCellRound6(xeCellElementFloat(lGreen) / 255));
+  lColor.Add(xeCellRound6(xeCellElementFloat(lBlue) / 255));
+end;
+
+procedure xeCellWriteLightStruct(const AStruct: IwbElement; const ATarget: TJsonObject;
+  const ALightMode: Boolean);
+var
+  lContainer: IwbContainer;
+  lChild, lNested: IwbElement;
+  lNestedContainer: IwbContainer;
+  lKey, lName: string;
+  i: Integer;
+  lNestedTarget: TJsonObject;
+  lIsColor, lIsInt: Boolean;
+begin
+  if not Assigned(AStruct) then
+    Exit;
+  if not Supports(AStruct, IwbContainer, lContainer) then
+    Exit;
+  for i := 0 to Pred(lContainer.ElementCount) do begin
+    lChild := lContainer.Elements[i];
+    if not Assigned(lChild) then
+      Continue;
+    lName := lChild.Name;
+    lKey := xeCellLightKey(lName, ALightMode);
+    if lKey = '' then
+      Continue;
+    lIsColor := xeCellColorBound(lChild);
+    lIsInt := SameText(lName, 'Flags') or SameText(lName, 'Directional Rotation XY') or
+              SameText(lName, 'Directional Rotation Z') or SameText(lName, 'Inherits');
+    if lIsColor then
+      xeCellWriteColor(ATarget, lKey, lChild)
+    else if lIsInt then begin
+      // Flags/rotation words are integers, and a flags field also exposes its set names as children;
+      // treat it as a value before the container branch so it is not flattened into an empty object.
+      ATarget.I[lKey] := Trunc(xeCellElementFloat(lChild));
+      if SameText(lName, 'Flags') then
+        // Keep xEdit's own rendering beside the raw bitfield: callers that re-derived a bit index get
+        // a visibly different number, while the raw value is what the record actually stores.
+        ATarget.S[lKey + 'Binary'] := lChild.EditValue;
+    end
+    else if Supports(lChild, IwbContainer, lNestedContainer) and (lNestedContainer.ElementCount > 0) then begin
+      lNestedTarget := ATarget.O[lKey];
+      for var j := 0 to Pred(lNestedContainer.ElementCount) do begin
+        lNested := lNestedContainer.Elements[j];
+        if not Assigned(lNested) then
+          Continue;
+        if xeCellColorBound(lNested) then
+          Continue;
+        if xeCellLightKey(lNested.Name, ALightMode) <> '' then
+          lNestedTarget.F[xeCellLightKey(lNested.Name, ALightMode)] :=
+            xeCellRound6(xeCellElementFloat(lNested));
+      end;
+    end else
+      ATarget.F[lKey] := xeCellRound6(xeCellElementFloat(lChild));
+  end;
+end;
+
+function xeCellResolveFormElement(const AElement: IwbElement): IwbMainRecord;
+var
+  lLinked: IwbElement;
+begin
+  Result := nil;
+  if not Assigned(AElement) then
+    Exit;
+  lLinked := AElement.LinksTo;
+  if Assigned(lLinked) and Supports(lLinked, IwbMainRecord, Result) then
+    Exit;
+  Result := nil;
+end;
+
+// CELL\XCLL carries the cell's own lighting values plus an `Inherits` flag word saying which fields
+// still come from the cell's lighting template (LGTM, referenced by LTMP). Report the raw local block,
+// the template block and the resolved result, so a renderer does not have to re-implement inheritance.
+procedure xeCellWriteCellLighting(const ACell: IwbMainRecord; const ATarget: TJsonObject);
+var
+  lXcll, lLtmpElement, lTemplate: IwbElement;
+  lLgtm: IwbMainRecord;
+  lLocalTarget, lTemplateTarget, lEffectiveTarget, lTemplateWrap: TJsonObject;
+  lInherits: Cardinal;
+  lLocalValues, lTemplateValues: TJsonObject;
+  lFieldNames: TArray<string>;
+  lKey: string;
+  i: Integer;
+
+  function TemplateHas(const AKey: string): Boolean;
+  begin
+    // Contains() rather than Types[...] <> jdtNull: JsonDataObjects has no jdtNull member here, and a
+    // missing key must read as "template has no value for this field".
+    Result := Assigned(lTemplateValues) and lTemplateValues.Contains(AKey);
+  end;
+
+  procedure ApplyInherit(const ABit: Integer; const AKey: string);
+  begin
+    if (lInherits and (Cardinal(1) shl ABit)) = 0 then
+      Exit;
+    if not TemplateHas(AKey) then
+      Exit;
+    if lTemplateValues.Types[AKey] = jdtArray then begin
+      lEffectiveTarget.A[AKey].Clear;
+      for var j := 0 to Pred(lTemplateValues.A[AKey].Count) do
+        lEffectiveTarget.A[AKey].Add(lTemplateValues.A[AKey].F[j]);
+    end else if lTemplateValues.Types[AKey] = jdtInt then
+      lEffectiveTarget.I[AKey] := lTemplateValues.I[AKey]
+    else
+      lEffectiveTarget.F[AKey] := lTemplateValues.F[AKey];
+  end;
+
+  procedure CopyValues(const ASource, ADest: TJsonObject);
+  var
+    lName: string;
+    k: Integer;
+  begin
+    for k := 0 to Pred(ASource.Count) do begin
+      lName := ASource.Names[k];
+      case ASource.Types[lName] of
+        jdtArray: begin
+          ADest.A[lName].Clear;
+          for var m := 0 to Pred(ASource.A[lName].Count) do
+            ADest.A[lName].Add(ASource.A[lName].F[m]);
+        end;
+        jdtInt: ADest.I[lName] := ASource.I[lName];
+        jdtLong: ADest.I[lName] := ASource.I[lName];
+        jdtFloat: ADest.F[lName] := ASource.F[lName];
+        jdtBool: ADest.B[lName] := ASource.B[lName];
+        jdtString: ADest.S[lName] := ASource.S[lName];
+      end;
+    end;
+  end;
+
+begin
+  lXcll := xeCellChildByPath(ACell, 'XCLL');
+  if not Assigned(lXcll) then
+    Exit;
+  lLocalTarget := ATarget.O['cellLighting'].O['local'];
+  lLocalValues := TJsonObject.Create;
+  try
+    xeCellWriteLightStruct(lXcll, lLocalValues, False);
+    CopyValues(lLocalValues, lLocalTarget);
+    lInherits := 0;
+    if lLocalValues.Types['inherits'] = jdtInt then
+      lInherits := Cardinal(lLocalValues.I['inherits']);
+
+    lTemplateWrap := ATarget.O['cellLighting'].O['template'];
+    lLtmpElement := xeCellChildByPath(ACell, 'LTMP');
+    lLgtm := xeCellResolveFormElement(lLtmpElement);
+    lTemplateValues := nil;
+    if Assigned(lLgtm) then begin
+      lTemplateWrap.S['file'] := lLgtm._File.FileName;
+      lTemplateWrap.S['formId'] := lLgtm.LoadOrderFormID.ToString(False);
+      if Trim(lLgtm.EditorID) <> '' then
+        lTemplateWrap.S['editorId'] := lLgtm.EditorID;
+      lTemplate := xeCellChildByPath(lLgtm, 'DATA');
+      if Assigned(lTemplate) then begin
+        lTemplateTarget := lTemplateWrap.O['values'];
+        lTemplateValues := TJsonObject.Create;
+        xeCellWriteLightStruct(lTemplate, lTemplateValues, False);
+        CopyValues(lTemplateValues, lTemplateTarget);
+      end;
+    end;
+
+    lEffectiveTarget := ATarget.O['cellLighting'].O['effective'];
+    CopyValues(lLocalValues, lEffectiveTarget);
+    // Bits follow the XCLL "Inherits" flags in wbDefinitionsTES5: each set bit means "take this field
+    // from the lighting template".
+    ApplyInherit(0, 'ambient');
+    ApplyInherit(1, 'directionalColor');
+    ApplyInherit(2, 'fogColorNear');
+    ApplyInherit(2, 'fogColorFar');
+    ApplyInherit(3, 'fogNear');
+    ApplyInherit(4, 'fogFar');
+    ApplyInherit(5, 'directionalRotationXY');
+    ApplyInherit(5, 'directionalRotationZ');
+    ApplyInherit(6, 'directionalFade');
+    ApplyInherit(7, 'fogClipDistance');
+    ApplyInherit(8, 'fogPower');
+    ApplyInherit(9, 'fogMax');
+    ApplyInherit(10, 'lightFadeBegin');
+    ApplyInherit(10, 'lightFadeEnd');
+    ATarget.O['cellLighting'].I['inheritsMask'] := Integer(lInherits);
+    ATarget.O['cellLighting'].B['templateResolved'] := Assigned(lLgtm);
+  finally
+    lLocalValues.Free;
+    lTemplateValues.Free;
+  end;
 end;
 
 // Starfield keeps the real light parameters on the reference: XLIG (FOV, luminous scale, caps) and
@@ -514,6 +784,8 @@ begin
     // xEdit exposes angles in degrees (TwbFloatAngle); state the unit explicitly so a consumer
     // never has to guess, and never converts twice.
     Result.S['rotationUnit'] := 'degrees';
+    if lIncludeLightRadius and (Length(lCells) > 0) then
+      xeCellWriteCellLighting(lCells[0], Result);
     Result.I['scannedElements'] := lScanned;
     Result.I['total'] := Length(lRefs);
     Result.I['offset'] := lOffset;
@@ -590,8 +862,14 @@ begin
             lRefObject.O['lightRadius'].S['unitNote'] :=
               'Starfield XRDS radius is a signed native float, not a world-unit radius; use lightData/areaLight/baseLight';
             xeCellWriteStarfieldLight(lRefs[i], lBase, lRefObject);
-          end else
+          end else begin
             lRefObject.O['lightRadius'].S['unit'] := 'native BU';
+            // TES5/FO4: the colour, flags and flicker live on the LIGH base record, so report them here
+            // instead of making a light list walk each light's children one by one.
+            if lIsLightBase then
+              xeCellWriteLightStruct(xeCellChildByPath(lBase, 'DATA'),
+                lRefObject.O['baseLight'], True);
+          end;
         end;
       end;
 

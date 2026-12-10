@@ -447,6 +447,12 @@ reverse-reference table in place instead of restarting (blocking for the duratio
 XRDS unit as `native` (it is not a world-unit radius there); TES5/FO4 replies are unchanged. New
 `records.diff_against_master` returns the element-level diff between an override and its master.
 
+## 0.37 — resolved cell lighting and TES5/FO4 light prototypes
+
+`includeLightRadius:true` additionally returns `baseLight` on TES5/FO4 `LIGH` rows and a `cellLighting`
+block (local XCLL, its LGTM template, and the inheritance-resolved `effective` values) for interior
+cells. The reply without the flag is unchanged.
+
 ## What stays additive
 
 - New fields under `supports.*` subtrees.
