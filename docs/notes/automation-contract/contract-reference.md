@@ -890,7 +890,8 @@ records return an explicitly empty `parents: []` when requested. If
 
 ## 0.38 — FO4 coverage for the one-call light list
 
-FO4's light and cell-lighting records are a superset of TES5's, not a different shape: `LIGH\DATA` has
+FO4's light and cell-lighting records are a superset of TES5's, not a different shape (the `LIGH\DATA`
+flags table above is per game — the shadow bits agree, the low bits do not): `LIGH\DATA` has
 the same `Time/Radius/Color/Flags/Falloff/FOV/Near Clip/Flicker Effect/Value/Weight` sequence (without
 the inverse-square union), `CELL\XCLL` and `LGTM\DATA` carry the same first fourteen fields and the same
 `Inherits` flag word, and `LTMP` → `LGTM` resolves the same way. Three things were missing and are now
@@ -927,10 +928,47 @@ each light's elements.
               "value": 0.0, "weight": 0.0}
 ```
 
-`color` is 0..1 (authored byte/255). `flags` is the record's raw bitfield — for TES5 that is
-`0x1 Dynamic`, `0x8 Flicker`, `0x100 Shadow Spotlight`, `0x400 Shadow Omnidirectional` (9 =
-Dynamic+Flicker, 4105 = Dynamic+Flicker+Shadow Omnidirectional); `flagsBinary` keeps xEdit's own
-rendering of the same word. Fields whose definition depends on flags (falloff vs inverse-square, FOV vs
+`color` is 0..1 (authored byte/255). `flags` is the record's raw bitfield and `flagsBinary` keeps
+xEdit's own rendering of the same word. The bit meanings below are copied from xEdit's own
+`wbDefinitions` (`Core/wbDefinitionsTES5.pas`, `Core/wbDefinitionsFO4.pas`, `LIGH\DATA` -> `Flags`) —
+do not maintain a private table, and do not renumber bits by reading the flag text (a caller that did
+that turned `Dynamic|Flicker` into `Dynamic|Negative`):
+
+TES5 (`{n}` in the definition is a bit index, so `{0}` = 0x00000001):
+
+| mask | meaning | | mask | meaning |
+|---|---|---|---|---|
+| 0x00000001 | Dynamic | | 0x00000100 | Pulse Slow |
+| 0x00000002 | Can be Carried | | 0x00000200 | Spot Light |
+| 0x00000004 | Negative | | 0x00000400 | Shadow Spotlight |
+| 0x00000008 | Flicker | | 0x00000800 | Shadow Hemisphere |
+| 0x00000010 | Unknown 4 | | 0x00001000 | Shadow Omnidirectional |
+| 0x00000020 | Off By Default | | 0x00002000 | Portal-strict |
+| 0x00000040 | Flicker Slow | | 0x00004000 | Inverse Square (SSE only) |
+| 0x00000080 | Pulse | | | |
+
+FO4:
+
+| mask | meaning | | mask | meaning |
+|---|---|---|---|---|
+| 0x00000001 | Unknown 0 | | 0x00002000 | Unknown 13 |
+| 0x00000002 | Can be Carried | | 0x00004000 | NonShadow Spotlight |
+| 0x00000004 | Unknown 2 | | 0x00008000 | Non Specular |
+| 0x00000008 | Flicker | | 0x00010000 | Attenuation Only |
+| 0x00000010 | Unknown 4 | | 0x00020000 | NonShadow Box |
+| 0x00000020 | Off By Default | | 0x00040000 | Ignore Roughness |
+| 0x00000040 | Unknown 6 | | 0x00080000 | No Rim Lighting |
+| 0x00000080 | Pulse | | 0x00100000 | Ambient Only |
+| 0x00000100 | Unknown 8 | | 0x00200000 | Unknown 21 |
+| 0x00000200 | Unknown 9 | | 0x00000400 | Shadow Spotlight |
+| 0x00000800 | Shadow Hemisphere | | 0x00001000 | Shadow OmniDirectional |
+
+The three shadow bits (`0x400` / `0x800` / `0x1000`) mean the same thing in both games, and `0x8` is
+`Flicker` in both. What actually differs is the low/middle range: TES5 spends `0x4` on `Negative`,
+`0x40` on `Flicker Slow`, `0x100` on `Pulse Slow` and `0x200` on `Spot Light`, where FO4 leaves those
+as `Unknown`, and FO4 assigns real meanings to `0x4000`–`0x200000` where TES5 only has `Inverse Square`
+at `0x4000`. Verified against record data: TES5 `4105` = `0x1009` = `Dynamic` + `Flicker` +
+`Shadow Omnidirectional`. Fields whose definition depends on flags (falloff vs inverse-square, FOV vs
 size, flicker) appear only when the record carries them.
 
 **The reply now carries `cellLighting`** (interior cells), resolving `CELL\XCLL` against its lighting
