@@ -1706,3 +1706,18 @@ Previously unknown, now known:
 Impact on later phases:
 - Callers no longer need a follow-up `elements.copy_child_to` for MHDT; `copyRecordBody:true` is enough for a WRLD override. `Large References`/RNAM still stays out by CK rule.
 - The x64 LiteDebug build is the deployed artifact; serve mode suppresses upstream's "you started the 64bit version" prompt, so x64 is safe for SSE automation but a GUI/manual run on SSE would show it.
+
+## Daemon robustness: bounded replies, no self-termination (0.28, 2026-12-10)
+
+What this round delivered:
+- A response over the serve limit is refused, not truncated: `error.code = "response_too_large"` with `details {bytes, limit}` (limit = 4 MiB pipe buffer − 64 KiB). Contract source `0.27 -> 0.28`.
+- A single failed exchange can no longer take the daemon down. `xeAutomationServeLoopWritePipeBytes` never raises (write failures are connection-local), and `TfrmMain.AutomationServeTimerHandler` logs `Automation serve poll error: …` and keeps polling instead of disabling the listener and arming `tmrShutdown`. Only `session.flush` retires it.
+- Verification with a throwaway `XE_AUTOMATION_SMALL_SERVE_LIMIT` build (limit 1024, never shipped): a 4,804-byte `elements.children` reply returns `response_too_large` (243-byte envelope), the process stays alive, and `system.ping` + `records.get` still answer before a clean `session.flush` exit (`guard-test.json`). Artifact dir: `.dsh/artifacts/xedit-dev-serve-oversize-guard/`.
+
+Previously unknown, now known:
+- The real daemon-side cause of "one big read kills the whole xEdit session" was `RaiseLastOSError` inside the serve timer: a message-mode pipe refuses a message larger than its buffer, the exception escaped into `AutomationServeTimerHandler`, and there `AutomationServeTimer.Enabled := False` + `tmrShutdown.Enabled := True` + `CheckResult := 1` ended the process. The client-side "incomplete or oversized verified pipe reply" was the symptom, not the cause.
+- The reported 4 MB `records.conflict_status` reply does not reproduce with current commands on either Classic or NG Steam data: `Skyrim.esm:0000003C` answers 8,608 bytes with child-group hits capped at 20. Its 11.5 s cost is the 300k-record child-group conflict walk, not serialization. The guard therefore exists for future large payloads (batch reads) rather than for that command alone.
+
+Impact on later phases:
+- Batch/tile commands that can exceed the limit must page (`limit`/`offset`) or carry their own truncation flag; the daemon now answers deterministically when they do not.
+- Clients should key on `response_too_large` (dsh-integration's MCP side maps it to `reply_too_large{bytes,limit}`).

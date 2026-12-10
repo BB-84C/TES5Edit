@@ -17,7 +17,7 @@ This subsystem makes promises along these axes; each axis has its own compatibil
 
 Historical runtime baseline: **0.23** (accepted lifecycle readback, flush, and script-safety closeout).
 
-Current source/runtime diagnostics: **0.27 DEVELOPMENT**. `records.get` retains
+Current source/runtime diagnostics: **0.28 DEVELOPMENT**. `records.get` retains
 `includeReadSetMeasurement:false` by default, strict opt-in options and a
 measurement-only result. Existing omitted/false behavior remains unchanged.
 True requires ten explicit budgets and six relative DATA paths, returns no full
@@ -36,7 +36,17 @@ OwnedBytes, encoding and heap; completeness and omitted-event counts remain
 explicit. Neither the original netstrings-v1 byte stream nor its hashes change.
 The full response-envelope budget still covers added diagnostic JSON.
 
-The bundled MCP digest may expect 0.23 while the daemon reports 0.27. These are
+0.28 adds one daemon-visible failure mode. A response whose UTF-8 encoding exceeds the
+serve limit (4 MiB pipe buffer minus 64 KiB headroom) is **never** written truncated:
+the daemon answers with `error.code = "response_too_large"` and
+`error.details = {bytes, limit}`, and keeps serving. Any exception during a single
+exchange (including a pipe write failure) is now connection-local — the serve timer
+records it and keeps polling, so one oversized or failed command can no longer disable
+the listener or exit the process. Clients should key on `response_too_large` and narrow
+the request (`limit`/`offset`); the previous behaviour truncated the frame or killed the
+daemon. This is additive: no existing success shape, verb or error code changed.
+
+The bundled MCP digest may expect 0.23 while the daemon reports 0.28. These are
 different version surfaces; clients must inspect daemon capabilities. No new
 verb, SDK GUID, save/flush contract, jobs membership or published release rN is
 implied by this extension.

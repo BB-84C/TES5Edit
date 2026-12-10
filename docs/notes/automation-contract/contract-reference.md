@@ -8,7 +8,11 @@ and must not be counted as acceptance evidence.
 ## Versioning
 
 - Historical runtime baseline: `contractVersion: "0.23"`, accepted on the FO4 MO2-backed harness.
-- Current source declares `contractVersion: "0.27"`. 0.27 adds the optional
+- Current source declares `contractVersion: "0.28"`. 0.28 adds the bounded-reply contract:
+  a response over the serve limit is refused with `response_too_large` instead of being
+  truncated, and a single failed exchange never retires the daemon (see
+  [`Oversized responses (0.28)`](#oversized-responses-028)).
+- 0.27 adds the optional
   `records.copy_into` argument `copyRecordBody` (see
   [`records.copy_into` record-body copy (0.27)](#recordscopy_into-record-body-copy-027));
   the 0.26 read-set diagnostics extension below is unchanged.
@@ -170,6 +174,38 @@ equal including its `Dimensions` and `Cell Heights` payload. Re-copying over an
 demonstrably wrong: it produced a 10-member record with default payload
 (`FULL`/`EDID` null, `DefaultClimate`, `Land: -2048`) while `copyRecordBody:true`
 produced the faithful 16-member body plus the child group.
+
+## Oversized responses (0.28)
+
+The daemon talks over a message-mode named pipe whose buffer is 4 MiB. A message larger
+than the buffer cannot be written, and before 0.28 the failing write raised inside the
+50 ms serve timer, which disabled the listener and shut the process down — one oversized
+read killed the whole session for every later command.
+
+0.28 makes the boundary explicit and non-fatal:
+
+- A response whose UTF-8 encoding is larger than the serve limit (**4 MiB minus 64 KiB**)
+  is replaced by this envelope and nothing is truncated onto the wire:
+
+  ```json
+  {"ok":false,"command":"elements.children","error":{
+    "code":"response_too_large",
+    "message":"Automation response is 4804 bytes, over the 1024 byte serve limit; narrow the request (limit/offset) or split it",
+    "details":{"bytes":4804,"limit":1024}}}
+  ```
+
+  `details.bytes` is the size the response would have had; `details.limit` is the limit of
+  that build. Clients should narrow the request (`limit`/`offset`) instead of retrying.
+- Any exception during one exchange — request execution, encoding, or the pipe write — is
+  connection-local: the pipe is reset, the timer logs
+  `Automation serve poll error: …` and keeps polling. Only `session.flush` (an explicit
+  exit request) retires the daemon; a failed command never does.
+- The limit is a property of the pipe, not per-command: a future command that can return
+  more than that must page (`limit`/`offset`) or report its own truncation flag.
+
+Verification: a throwaway build defining `XE_AUTOMATION_SMALL_SERVE_LIMIT` (limit 1024,
+never shipped) answers `response_too_large` for a 4,804-byte reply, stays alive, and the
+next `system.ping` and `records.get` succeed before a clean `session.flush` exit.
 
 ## Element Mutation Verbs (0.11)
 

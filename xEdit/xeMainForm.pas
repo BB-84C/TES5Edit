@@ -7604,11 +7604,16 @@ begin
     xeAutomationServeLoopPoll;
   except
     on E: Exception do begin
-      if Assigned(AutomationServeTimer) then
-        AutomationServeTimer.Enabled := False;
-      AddMessage('Automation daemon stopped: ' + E.Message);
-      CheckResult := 1;
-      tmrShutdown.Enabled := True;
+      // A single failed exchange must not take the listener down: the pipe is reset
+      // per request, so record the failure and keep polling. Only an explicit exit
+      // request (session.flush) retires the daemon.
+      AddMessage('Automation serve poll error: ' + E.Message);
+      if xeAutomationServeLoopExitRequested then begin
+        if Assigned(AutomationServeTimer) then
+          AutomationServeTimer.Enabled := False;
+        CheckResult := 1;
+        tmrShutdown.Enabled := True;
+      end;
     end;
   end;
 end;
