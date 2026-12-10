@@ -104,7 +104,7 @@ begin
 end;
 
 function xeTerrainChildBySignature(const AElement: IwbElement;
-  const ASignature: TwbSignature): IwbElement;
+  const ASignature: string): IwbElement;
 var
   lContainer: IwbContainerElementRef;
   lChild: IwbElement;
@@ -121,13 +121,8 @@ begin
       Continue;
     lHasSignature := nil;
     if Supports(lChild, IwbHasSignature, lHasSignature) and
-       (UpperCase(Trim(lHasSignature.Signature)) = UpperCase(Trim(ASignature))) then
+       SameText(Trim(lHasSignature.Signature), Trim(ASignature)) then
       Exit(lChild);
-  end;
-  try
-    Result := lContainer.ElementBySignature[ASignature];
-  except
-    Result := nil;
   end;
 end;
 
@@ -140,7 +135,7 @@ var
   lHasSignature: IwbHasSignature;
   i: Integer;
 begin
-  Result := xeTerrainChildBySignature(AParent, TwbSignature(ASignature));
+  Result := xeTerrainChildBySignature(AParent, ASignature);
   if Assigned(Result) then
     Exit;
   lContainer := xeTerrainContainer(AParent);
