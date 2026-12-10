@@ -307,8 +307,22 @@ var
   lTruncated: Boolean;
   lFormID, lSignature, lBaseFormID, lXlkr, lCellName: string;
   lScale: Double;
+  lIncludeLightRadius: Boolean;
+  lXrds: IwbElement;
 begin
-  xeCellRejectUnknownArgs(AArgs, ['file', 'formId', 'grid', 'offset', 'limit', 'maxRefs']);
+  xeCellRejectUnknownArgs(AArgs,
+    ['file', 'formId', 'grid', 'offset', 'limit', 'maxRefs', 'includeLightRadius']);
+
+  // Optional per-reference light radius. XRDS is a float subrecord on the reference itself, so it is
+  // only read for references whose base is a LIGH record and only when the caller asks for it; the
+  // reply is byte-identical without the flag.
+  lIncludeLightRadius := False;
+  if AArgs.Contains('includeLightRadius') then begin
+    if AArgs.Types['includeLightRadius'] <> jdtBool then
+      raise xeAutomationInvalidRequest(
+        'Automation cell.references includeLightRadius must be a boolean');
+    lIncludeLightRadius := AArgs.B['includeLightRadius'];
+  end;
 
   lFile := xeAutomationRequirePluginFile(xeAutomationRequireStringArg(AArgs, 'file'));
   lRecord := xeAutomationResolveMainRecordInFile(lFile,
@@ -489,6 +503,16 @@ begin
       if Assigned(xeCellChildByPath(lRefs[i], 'XSCL')) then
         lScale := xeCellElementFloat(xeCellChildByPath(lRefs[i], 'XSCL'));
       lRefObject.F['scale'] := xeCellSafeFloat(lScale);
+
+      if lIncludeLightRadius and Assigned(lBase) and (lBase.Signature = 'LIGH') then begin
+        lXrds := xeCellChildByPath(lRefs[i], 'XRDS');
+        lRefObject.O['lightRadius'].B['present'] := Assigned(lXrds);
+        if Assigned(lXrds) then
+          lRefObject.O['lightRadius'].F['value'] := xeCellSafeFloat(xeCellElementFloat(lXrds))
+        else
+          lRefObject.O['lightRadius'].F['value'] := 0.0;
+        lRefObject.O['lightRadius'].S['unit'] := 'native BU';
+      end;
 
       lRefObject.B['initiallyDisabled'] := lRefs[i].IsInitiallyDisabled;
       lRefObject.B['deleted'] := lRefs[i].IsDeleted;

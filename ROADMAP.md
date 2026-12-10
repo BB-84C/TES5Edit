@@ -1707,6 +1707,18 @@ Impact on later phases:
 - Callers no longer need a follow-up `elements.copy_child_to` for MHDT; `copyRecordBody:true` is enough for a WRLD override. `Large References`/RNAM still stays out by CK rule.
 - The x64 LiteDebug build is the deployed artifact; serve mode suppresses upstream's "you started the 64bit version" prompt, so x64 is safe for SSE automation but a GUI/manual run on SSE would show it.
 
+## Light radius on refs + on-demand reference build (contract 0.35, 2026-12-10)
+
+Two follow-ups from the field. `cell.references` now takes `includeLightRadius` and, for `LIGH` base
+rows only, reports the reference's own `XRDS - Radius` (`{"present":true,"value":-260.991913,
+"unit":"native BU"}`) — scene-data was spending one extra `elements.children` round trip per light just
+to read that float, and the value is stored negated so they also needed the sign convention.
+
+`system.build_references` closes the gap 0.34 opened: a lazy session can now build the reverse-reference
+table in place (82 s on TES5 with five masters) and use `records.referenced_by` afterwards, without
+restarting and losing in-memory edits. It is synchronous on purpose — xEdit's builder is not thread safe,
+and a serve-loop race here would corrupt the sessions the daemon exists to protect.
+
 ## Lazy reverse references: cold start (contract 0.34, 2026-12-10)
 
 Cold start was the worst first impression a new session had: 110 s for TES5, 7–11 minutes for

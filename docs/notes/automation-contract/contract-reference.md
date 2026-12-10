@@ -888,6 +888,39 @@ records return an explicitly empty `parents: []` when requested. If
 - `ordering: "nearest-first"`
 - `relationKey: "parents"`
 
+## 0.35 — light radius on references, on-demand reference build
+
+Two additive changes; neither alters an existing reply.
+
+**`cell.references` gains an optional `includeLightRadius`** (boolean). When true, every reference whose
+base is a `LIGH` record also carries its own `XRDS - Radius`:
+
+```json
+"lightRadius": {"present": true, "value": -260.991913, "unit": "native BU"}
+```
+
+`XRDS` is a float subrecord on the *reference*, not on the light base record, so the value is the
+per-reference override radius. It is stored negated in the file (the engine treats the sign specially);
+consumers should use `abs(value)` and must not assume it equals the base record's `DATA` radius — a
+non-zero `XRDS` is what makes the override effective. Without the flag the reply is byte-identical to
+0.34, and non-`LIGH` rows never get the field. An unknown or non-boolean value is rejected with
+`invalid_request`.
+
+**`system.build_references`** builds the reverse-reference table inside a running daemon, so a session
+that started lazy (0.34 default) can gain `records.referenced_by` without restarting and without losing
+in-memory edits:
+
+```json
+{"command": "system.build_references", "args": {}}
+→ {"built": true, "alreadyBuilt": false, "filesBuilt": 5, "elapsedMs": 81922, "referencesBuilt": true}
+```
+
+It is **synchronous and blocking**: xEdit's builder is not thread safe and must not run while the serve
+loop touches records, so the whole session is unavailable for the duration (measured: 82 s on TES5
+1.5.97 with the five official masters; expect ~10 minutes on Starfield). Clients need a per-call timeout
+above that. Calling it again when the table already exists returns `alreadyBuilt: true` immediately.
+`system.capabilities` advertises `supports.buildReferencesCommand`.
+
 ## 0.34 — lazy reverse references by default
 
 Automation serve no longer builds xEdit's reverse-reference table during load. It was the dominant

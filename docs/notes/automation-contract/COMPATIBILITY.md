@@ -435,6 +435,12 @@ Behavioural: automation serve starts without the reverse-reference table (much f
 `buildRefs:true` / `-buildrefs`. Every other command behaves as before; `system.capabilities` gains
 `referencesBuilt`, `referencesRequested` and `supports.buildRefsOption`.
 
+## 0.35 — light radius + on-demand reference build
+
+Both additive: `cell.references` accepts `includeLightRadius` and then adds `lightRadius` to `LIGH`
+rows only (byte-identical reply without it), and `system.build_references` lets a lazy session build the
+reverse-reference table in place instead of restarting (blocking for the duration, idempotent).
+
 ## What stays additive
 
 - New fields under `supports.*` subtrees.

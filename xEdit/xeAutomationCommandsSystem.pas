@@ -14,7 +14,9 @@ implementation
 
 uses
   SysUtils,
+  Windows,
   TypInfo,
+  wbLoadOrder,
   JsonDataObjects,
   wbInterface,
   xeAutomationCommandsCleaning,
@@ -31,6 +33,8 @@ uses
   xeAutomationJobs,
   xeAutomationValueDetails,
   xeAutomationReadSetMeasurement,
+  xeAutomationDataLookup,
+  xeAutomationErrors,
   xeAutomationRegistry,
   xeAutomationSession;
 
@@ -132,6 +136,49 @@ begin
   Result.S['dataPath'] := wbDataPath;
 end;
 
+function xeAutomationSystemBuildReferences(const AArgs: TJsonObject): TJsonObject;
+var
+  lModules: TwbModuleInfos;
+  lFile: IwbFile;
+  lStarted: UInt64;
+  lBuilt, i: Integer;
+begin
+  // Build the reverse-reference table in a running session instead of restarting the daemon, so
+  // in-memory edits survive. xEdit's builder is not thread safe and must not run while the serve
+  // loop could touch records, so this command blocks the session for the whole build (TES5 ~60 s,
+  // Starfield ~10 min). Clients must allow a per-call timeout above that; the daemon stays alive and
+  // answers normally once it returns.
+  if AArgs.Contains('file') then
+    raise xeAutomationInvalidRequest(
+      'Automation system.build_references builds every loaded plugin and takes no file argument');
+
+  Result := TJsonObject.Create;
+  if xeAutomationReferencesBuilt then begin
+    Result.B['alreadyBuilt'] := True;
+    Result.B['referencesBuilt'] := True;
+    Result.I['filesBuilt'] := 0;
+    Exit;
+  end;
+
+  lStarted := GetTickCount64;
+  lModules := wbModulesByLoadOrder;
+  lBuilt := 0;
+  for i := Low(lModules) to High(lModules) do begin
+    lFile := xeAutomationTryPluginFileFromModule(lModules[i]);
+    if Assigned(lFile) then begin
+      lFile.BuildOrLoadRef(False);
+      Inc(lBuilt);
+    end;
+  end;
+  xeAutomationReferencesBuilt := True;
+  xeAutomationReferencesRequested := True;
+
+  Result.B['alreadyBuilt'] := False;
+  Result.B['referencesBuilt'] := True;
+  Result.I['filesBuilt'] := lBuilt;
+  Result.I['elapsedMs'] := Integer(GetTickCount64 - lStarted);
+end;
+
 function xeAutomationSystemCapabilities(const aArgs: TJsonObject): TJsonObject;
 var
   lCommands: TJsonArray;
@@ -155,7 +202,7 @@ begin
   Result := TJsonObject.Create;
   // Additive development contract, not a release revision. Clients must check
   // the measurement capability AND result marker; ordinary records.get is not it.
-  Result.S['contractVersion'] := '0.34';
+  Result.S['contractVersion'] := '0.35';
   xeAutomationWriteValueDetailsCapabilities(Result.O['supports'].O['elementValueDetails']);
   xeWriteReadSetMeasurementCapabilities(Result.O['supports'].O['readSetMeasurement']);
   if wbGameMode = gmSSE then
@@ -174,6 +221,7 @@ begin
     lCommands.Add(lCommandName);
 
   Result.O['supports'].B['buildRefsOption'] := True;
+  Result.O['supports'].B['buildReferencesCommand'] := True;
   Result.B['referencesBuilt'] := xeAutomationReferencesBuilt;
   Result.B['referencesRequested'] := xeAutomationReferencesRequested;
   Result.O['supports'].B['oneShot'] := True;
@@ -585,6 +633,7 @@ initialization
   xeAutomationRegisterCommand('system.ping', xeAutomationSystemPing);
   xeAutomationRegisterCommand('system.describe', xeAutomationSystemDescribe);
   xeAutomationRegisterCommand('system.capabilities', xeAutomationSystemCapabilities);
+  xeAutomationRegisterCommand('system.build_references', xeAutomationSystemBuildReferences);
 
 end.
 
