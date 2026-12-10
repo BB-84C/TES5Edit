@@ -409,6 +409,13 @@ offset and `hasHeights` (accepting `includeHeight`, `includeHeights` and `height
 instead of silently ignoring them. Replies that were valid under 0.30 stay valid; only the
 height block and typo handling changed.
 
+## 0.32 — grid mode covers every CELL of a grid
+
+Behavioural fix: WRLD+grid mode of `cell.references` now merges all CELL records whose `XCLC` matches
+the requested grid (Starfield splits one grid across records) and reports `grid.cellCount` /
+`grid.cells[].referenceCount`; `total` is the merged count. Single-cell worldspaces (TES5, FO4) return
+the same numbers as 0.31.
+
 ## What stays additive
 
 - New fields under `supports.*` subtrees.

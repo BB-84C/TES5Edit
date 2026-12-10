@@ -888,6 +888,47 @@ records return an explicitly empty `parents: []` when requested. If
 - `ordering: "nearest-first"`
 - `relationKey: "parents"`
 
+## 0.32 — grid mode merges every CELL of a grid
+
+Starfield stores one exterior grid coordinate across more than one CELL record (its persistent and
+temporary halves are separate records with the same XCLC pair). Asking the worldspace block tree for
+"the cell of grid [x, y]" therefore returns only one of them and silently undercounts: Eleos Retreat
+grid `[0,0]` is `001711D9` (3392 references) plus `001711F2` (57), so the old reply said 3392 while
+the grid actually holds 3449.
+
+`cell.references` in WRLD+grid mode now walks the worldspace, collects **every** CELL whose `XCLC`
+matches the requested pair, and concatenates their references in worldspace order. When more than one
+cell contributes, the reply carries the breakdown:
+
+```json
+{"grid":{"pair":[0,0],"cellCount":2,
+         "cells":[{"file":"Starfield.esm","formId":"001711D9","signature":"CELL",
+                   "editorId":"SettleEleosRetreatExt06","referenceCount":3392},
+                  {"file":"Starfield.esm","formId":"001711F2","signature":"CELL",
+                   "referenceCount":57}]},
+ "cell":{"file":"Starfield.esm","formId":"001711D9","editorId":"SettleEleosRetreatExt06", ...},
+ "total":3449}
+```
+
+`cell` is the first contributor in worldspace order (on Eleos `[0,0]` that is `001711F2`, the smaller
+of the two), every entry in `references[]` carries its own owning cell in `references[].cell`, and
+`grid.cells` lists every contributor in that same order with its own count, and
+`offset`/`limit` page across the merged list — `offset 3390, limit 60` on Eleos `[0,0]` returns the
+last 59 references and `hasMore: false`. When only one CELL matches, `grid` keeps the 0.30 shape
+(`pair` only) and no `cells`/`cellCount` is emitted.
+
+Worldspaces whose cells carry no readable `XCLC` keep the previous block-tree lookup as a fallback, so
+TES5 and FO4 answers are unchanged: Skyrim Tamriel `[4,-12]` (Riverwood) still returns 189 references
+for one cell, Tamriel `[0,0]` reports `cellCount 2` with 15261 references, and FO4 `0000003C` `[0,0]`
+still returns 1151.
+
+## 0.32a — CELL addressing regression fixed
+
+The grid-merge change briefly left the CELL addressing mode walking an empty cell list, so a plain
+`{file, formId(CELL)}` call answered `total 0`; the first 0.32 build was deployed with that defect and
+replaced within the hour. Verified after the fix on the deployed binary: `Skyrim.esm:000133C6`
+returns 484 again, and both addressing modes agree with their per-cell counts.
+
 ## 0.31 — decoded VHGT rows, strict arguments
 
 Two fixes driven by consumer reports:
