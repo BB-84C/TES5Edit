@@ -1,0 +1,6 @@
+# BDS-generated local compiler transcript and project resource, not test source.
+# Wildcards keep every current and future .dpr in this folder covered instead of
+# growing a per-project list (a missing entry silently commits build noise).
+*.err
+*.res
+*.dcu

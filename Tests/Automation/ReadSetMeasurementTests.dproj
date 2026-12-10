@@ -1,0 +1,61 @@
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+    <PropertyGroup>
+        <Base>True</Base>
+        <AppType>Console</AppType>
+        <Config Condition="'$(Config)'==''">LiteDebug</Config>
+        <FrameworkType>None</FrameworkType>
+        <MainSource>ReadSetMeasurementTests.dpr</MainSource>
+        <Platform Condition="'$(Platform)'==''">Win64</Platform>
+        <ProjectGuid>{4901DF86-7F14-45DB-8BA6-8F32EEA329BA}</ProjectGuid>
+        <ProjectName>ReadSetMeasurementTests</ProjectName>
+        <ProjectVersion>20.1</ProjectVersion>
+        <TargetedPlatforms>2</TargetedPlatforms>
+    </PropertyGroup>
+    <PropertyGroup Condition="'$(Config)'=='Base' or '$(Base)'!=''">
+        <Base>true</Base>
+    </PropertyGroup>
+    <PropertyGroup Condition="'$(Config)'=='LiteDebug' or '$(Cfg_1)'!=''">
+        <Cfg_1>true</Cfg_1>
+        <CfgParent>Base</CfgParent>
+        <Base>true</Base>
+    </PropertyGroup>
+    <PropertyGroup Condition="'$(Base)'!=''">
+        <DCC_ConsoleTarget>true</DCC_ConsoleTarget>
+        <DCC_Namespace>System;System.Win;Winapi;Vcl;Vcl.Imaging;$(DCC_Namespace)</DCC_Namespace>
+        <DCC_Define>WB_READSET_HOST_TESTS;WB_READSET_TESTS;LiteVersion;DEBUG;$(DCC_Define)</DCC_Define>
+        <DCC_ExeOutput>..\..\Build\Tests\ReadSetMeasurement\$(Platform)\$(Config)</DCC_ExeOutput>
+        <DCC_DcuOutput>..\..\Temp\Tests\ReadSetMeasurement\$(Platform)\$(Config)</DCC_DcuOutput>
+        <DCC_DcpOutput>..\..\Temp\Tests\ReadSetMeasurement\$(Platform)\$(Config)</DCC_DcpOutput>
+        <DCC_UnitSearchPath>MeasurementRegistryDoubles;..\..\Core;..\..\xEdit;..\..\External\jcl\jcl\source\include\jedi;..\..\External\jcl\jcl\source\include;..\..\External\jcl\jcl\source\common;..\..\External\jcl\jcl\source\vcl;..\..\External\jcl\jcl\source\windows;..\..\External\ImagingLib\Source;..\..\External\ImagingLib\Source\zlib;..\..\External\ZLibEx;..\..\External\lz4\lib\delphi;..\..\External\FileContainer;..\..\External\TForge\Source\Include;..\..\External\TForge\Source\Shared;..\..\External\TForge\Source\Engine\Forge;..\..\External\TForge\Source\Engine\Hashes;..\..\External\JsonDataObjects\Source;$(DCC_UnitSearchPath)</DCC_UnitSearchPath>
+        <DCC_IncludePath>..\..\Core;..\..\External\jcl\jcl\source\include\jedi;..\..\External\jcl\jcl\source\include;$(DCC_IncludePath)</DCC_IncludePath>
+        <DCC_UseMSBuildExternally>false</DCC_UseMSBuildExternally>
+        <DCC_DebugInformation>2</DCC_DebugInformation>
+        <DCC_LocalDebugSymbols>true</DCC_LocalDebugSymbols>
+        <DCC_AssertionsAtRuntime>true</DCC_AssertionsAtRuntime>
+        <DCC_RangeChecking>true</DCC_RangeChecking>
+        <Manifest_File>(None)</Manifest_File>
+        <SanitizedProjectName>ReadSetMeasurementTests</SanitizedProjectName>
+    </PropertyGroup>
+    <ItemGroup>
+        <DelphiCompile Include="$(MainSource)"><MainSource>MainSource</MainSource></DelphiCompile>
+        <DCCReference Include="MeasurementRegistryDoubles\xeAutomationCommandsSystem.pas"/>
+        <DCCReference Include="MeasurementRegistryDoubles\xeAutomationConflictSnapshot.pas"/>
+        <DCCReference Include="xeReadSetMeasurementTests.pas"/>
+        <DCCReference Include="..\..\xEdit\xeAutomationReadSetEncoding.pas"/>
+        <DCCReference Include="..\..\xEdit\xeAutomationReadSetMeasurement.pas"/>
+        <DCCReference Include="..\..\xEdit\xeAutomationCommandsRecords.pas"/>
+        <DCCReference Include="..\..\xEdit\xeAutomationHostCli.pas"/>
+        <BuildConfiguration Include="Base"><Key>Base</Key></BuildConfiguration>
+        <BuildConfiguration Include="LiteDebug"><Key>Cfg_1</Key><CfgParent>Base</CfgParent></BuildConfiguration>
+    </ItemGroup>
+    <ProjectExtensions>
+        <Borland.Personality>Delphi.Personality.12</Borland.Personality>
+        <Borland.ProjectType/>
+        <BorlandProject>
+            <Delphi.Personality><Source><Source Name="MainSource">ReadSetMeasurementTests.dpr</Source></Source></Delphi.Personality>
+            <Platforms><Platform value="Win32">False</Platform><Platform value="Win64">True</Platform></Platforms>
+        </BorlandProject>
+        <ProjectFileVersion>12</ProjectFileVersion>
+    </ProjectExtensions>
+    <Import Project="$(BDS)\Bin\CodeGear.Delphi.Targets" Condition="Exists('$(BDS)\Bin\CodeGear.Delphi.Targets')"/>
+</Project>

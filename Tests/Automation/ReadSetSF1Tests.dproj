@@ -1,0 +1,74 @@
+﻿<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+    <PropertyGroup>
+        <Base>True</Base>
+        <AppType>Console</AppType>
+        <Config Condition="'$(Config)'==''">LiteDebug</Config>
+        <FrameworkType>None</FrameworkType>
+        <MainSource>ReadSetSF1Tests.dpr</MainSource>
+        <Platform Condition="'$(Platform)'==''">Win64</Platform>
+        <ProjectGuid>{955F291E-0AA1-40C7-9F68-4215D66E73A1}</ProjectGuid>
+        <ProjectName>ReadSetSF1Tests</ProjectName>
+        <ProjectVersion>20.1</ProjectVersion>
+        <TargetedPlatforms>2</TargetedPlatforms>
+        <ProjectName Condition="'$(ProjectName)'==''">ReadSetSF1Tests</ProjectName>
+    </PropertyGroup>
+    <PropertyGroup Condition="'$(Config)'=='Base' or '$(Base)'!=''">
+        <Base>true</Base>
+    </PropertyGroup>
+    <PropertyGroup Condition="'$(Config)'=='LiteDebug' or '$(Cfg_1)'!=''">
+        <Cfg_1>true</Cfg_1>
+        <CfgParent>Base</CfgParent>
+        <Base>true</Base>
+    </PropertyGroup>
+    <PropertyGroup Condition="'$(Base)'!=''">
+        <DCC_ConsoleTarget>true</DCC_ConsoleTarget>
+        <DCC_Namespace>System;System.Win;Winapi;Vcl;Vcl.Imaging;$(DCC_Namespace)</DCC_Namespace>
+        <DCC_Define>WB_READSET_SF1_TESTS;WB_READSET_HOST_TESTS;WB_READSET_TESTS;LiteVersion;DEBUG;$(DCC_Define)</DCC_Define>
+        <DCC_ExeOutput>..\..\Build\Tests\ReadSetSF1\$(Platform)\$(Config)</DCC_ExeOutput>
+        <DCC_DcuOutput>..\..\Temp\Tests\ReadSetSF1\$(Platform)\$(Config)</DCC_DcuOutput>
+        <DCC_DcpOutput>..\..\Temp\Tests\ReadSetSF1\$(Platform)\$(Config)</DCC_DcpOutput>
+        <DCC_UnitSearchPath>..\..\Core;..\..\xEdit;..\..\External\ImagingLib\Source;..\..\External\ImagingLib\Source\zlib;..\..\External\ZLibEx;..\..\External\lz4\lib\delphi;..\..\External\FileContainer;..\..\External\TForge\Source\Include;..\..\External\TForge\Source\Shared;..\..\External\TForge\Source\Engine\Forge;..\..\External\TForge\Source\Engine\Hashes;..\..\External\JsonDataObjects\Source;$(DCC_UnitSearchPath)</DCC_UnitSearchPath>
+        <DCC_IncludePath>..\..\Core;$(DCC_IncludePath)</DCC_IncludePath>
+        <DCC_UseMSBuildExternally>false</DCC_UseMSBuildExternally>
+        <DCC_DebugInformation>2</DCC_DebugInformation>
+        <DCC_LocalDebugSymbols>true</DCC_LocalDebugSymbols>
+        <DCC_AssertionsAtRuntime>true</DCC_AssertionsAtRuntime>
+        <DCC_RangeChecking>true</DCC_RangeChecking>
+        <Manifest_File>(None)</Manifest_File>
+        <SanitizedProjectName>ReadSetSF1Tests</SanitizedProjectName>
+    </PropertyGroup>
+    <ItemGroup>
+        <DelphiCompile Include="$(MainSource)">
+            <MainSource>MainSource</MainSource>
+        </DelphiCompile>
+        <DCCReference Include="..\..\Core\wbInterface.pas"/>
+        <DCCReference Include="..\..\Core\wbImplementation.pas"/>
+        <DCCReference Include="..\..\Core\wbDefinitionsSF1.pas"/>
+        <BuildConfiguration Include="Base">
+            <Key>Base</Key>
+        </BuildConfiguration>
+        <BuildConfiguration Include="LiteDebug">
+            <Key>Cfg_1</Key>
+            <CfgParent>Base</CfgParent>
+        </BuildConfiguration>
+    </ItemGroup>
+    <ProjectExtensions>
+        <Borland.Personality>Delphi.Personality.12</Borland.Personality>
+        <Borland.ProjectType/>
+        <BorlandProject>
+            <Delphi.Personality>
+                <Source>
+                    <Source Name="MainSource">ReadSetSF1Tests.dpr</Source>
+                </Source>
+                <Excluded_Packages/>
+            </Delphi.Personality>
+            <Platforms>
+                <Platform value="Win32">False</Platform>
+                <Platform value="Win64">True</Platform>
+            </Platforms>
+        </BorlandProject>
+        <ProjectFileVersion>12</ProjectFileVersion>
+    </ProjectExtensions>
+    <Import Project="$(BDS)\Bin\CodeGear.Delphi.Targets" Condition="Exists('$(BDS)\Bin\CodeGear.Delphi.Targets')"/>
+    <Import Project="$(APPDATA)\Embarcadero\$(BDSAPPDATABASEDIR)\$(PRODUCTVERSION)\UserTools.proj" Condition="Exists('$(APPDATA)\Embarcadero\$(BDSAPPDATABASEDIR)\$(PRODUCTVERSION)\UserTools.proj')"/>
+</Project>
