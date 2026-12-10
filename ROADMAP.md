@@ -1719,7 +1719,14 @@ of Eleos is `001711D9` (3392 references) plus `001711F2` (57); the block-tree lo
 first, so the reply silently undercounted by 57. WRLD+grid mode now walks the worldspace, collects
 every CELL whose `XCLC` matches the pair, concatenates their references and reports the per-cell
 breakdown (`grid.cellCount`, `grid.cells[].referenceCount`). Eleos grid `[0,0]` therefore returns 3449
-across 2 cells, `[0,1]` 1102, `[0,-1]` 903, `[1,0]` 87 — matching an independent mmap scan.
+across 2 cells (`001711F2` 57 + `001711D9` 3392), `[0,1]` 1102, `[0,-1]` 903, `[1,0]` 87 — matching an
+independent mmap scan.
+
+The first 0.32 build went out with the CELL addressing mode walking an empty list (a plain
+`{file, formId(CELL)}` call answered `total 0`); caught by the TES5 regression run, fixed and
+redeployed the same hour. TES5/FO4 regression on the deployed binary: Tamriel `[4,-12]` (Riverwood)
+189 for one cell with the 0.30 reply shape, Tamriel `[0,0]` `cellCount 2` / 15261, sleeping-giant
+interior 484 again.
 
 ## Terrain heights + strict arguments (contract 0.31, 2026-12-10)
 

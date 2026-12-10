@@ -910,10 +910,23 @@ cell contributes, the reply carries the breakdown:
  "total":3449}
 ```
 
-`cell` stays the primary contributor (the first cell with references), `grid.cells` lists every
-contributor with its own count, and `offset`/`limit` page across the merged list. Worldspaces whose
-cells carry no readable `XCLC` keep the previous block-tree lookup as a fallback, so TES5 and FO4
-answers (one CELL per grid) are unchanged: FO4 `0000003C` grid `[0,0]` still returns 1151.
+`cell` is the first contributor in worldspace order (on Eleos `[0,0]` that is `001711F2`, the smaller
+of the two), `grid.cells` lists every contributor in that same order with its own count, and
+`offset`/`limit` page across the merged list — `offset 3390, limit 60` on Eleos `[0,0]` returns the
+last 59 references and `hasMore: false`. When only one CELL matches, `grid` keeps the 0.30 shape
+(`pair` only) and no `cells`/`cellCount` is emitted.
+
+Worldspaces whose cells carry no readable `XCLC` keep the previous block-tree lookup as a fallback, so
+TES5 and FO4 answers are unchanged: Skyrim Tamriel `[4,-12]` (Riverwood) still returns 189 references
+for one cell, Tamriel `[0,0]` reports `cellCount 2` with 15261 references, and FO4 `0000003C` `[0,0]`
+still returns 1151.
+
+## 0.32a — CELL addressing regression fixed
+
+The grid-merge change briefly left the CELL addressing mode walking an empty cell list, so a plain
+`{file, formId(CELL)}` call answered `total 0`; the first 0.32 build was deployed with that defect and
+replaced within the hour. Verified after the fix on the deployed binary: `Skyrim.esm:000133C6`
+returns 484 again, and both addressing modes agree with their per-cell counts.
 
 ## 0.31 — decoded VHGT rows, strict arguments
 

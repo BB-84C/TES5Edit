@@ -347,6 +347,9 @@ begin
     if not SameText(lCell.Signature, 'CELL') then
       raise xeAutomationInvalidRequest(
         'Automation cell.references needs a CELL record, or a WRLD record plus grid');
+    // The collection loop below walks lCells; the CELL addressing mode contributes exactly this one.
+    SetLength(lCells, 1);
+    lCells[0] := lCell;
   end;
 
   lOffset := 0;
