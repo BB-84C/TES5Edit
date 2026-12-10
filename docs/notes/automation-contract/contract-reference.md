@@ -888,6 +888,20 @@ records return an explicitly empty `parents: []` when requested. If
 - `ordering: "nearest-first"`
 - `relationKey: "parents"`
 
+## 0.31 — decoded VHGT rows, strict arguments
+
+Two fixes driven by consumer reports:
+
+1. **`terrain.land_layers` returns the height grid, not just bytes.** With `includeHeight`
+   (aliases accepted: `includeHeights`, `heights`) each cell now carries
+   `height: {"offset": <f32>, "rows": [[33 signed bytes] x 33], "hasHeights": true,
+   "byteCount": 1096, "layout": ..., "rawHex": ...}`. `rows` is the decoded 33x33 vertex grid
+   (row = south to north, column = west to east); consumers apply `height = offset*8 + acc*8`
+   with the cross-row accumulation. `hasHeights` is false when the cell has no VHGT.
+2. **Unknown arguments are rejected.** Both `terrain.land_layers` and `cell.references` now answer
+   `invalid_request` naming the offending argument and listing the accepted set, instead of
+   silently ignoring it and returning a reply that looks successful but lacks the requested data.
+
 ## `cell.references` — cell-scoped reference enumeration (0.30)
 
 One call returns every object reference that belongs to a cell, which is what the scene renderer

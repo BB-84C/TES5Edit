@@ -1707,6 +1707,19 @@ Impact on later phases:
 - Callers no longer need a follow-up `elements.copy_child_to` for MHDT; `copyRecordBody:true` is enough for a WRLD override. `Large References`/RNAM still stays out by CK rule.
 - The x64 LiteDebug build is the deployed artifact; serve mode suppresses upstream's "you started the 64bit version" prompt, so x64 is safe for SSE automation but a GUI/manual run on SSE would show it.
 
+## Terrain heights + strict arguments (contract 0.31, 2026-12-10)
+
+Two consumer-driven fixes. `terrain.land_layers` now decodes the simple-record VHGT payload into
+the 33x33 vertex grid (`height.offset`, `height.rows`, `height.hasHeights`) so near-terrain
+blending does not have to re-parse raw bytes, and it accepts `includeHeight` / `includeHeights` /
+`heights`. Both `terrain.land_layers` and `cell.references` now answer `invalid_request` for an
+unknown argument: a mistyped switch used to be ignored silently and produced a successful-looking
+reply with the requested block missing, which cost a consumer a debugging round.
+
+Verified: FO4 `terrain.land_layers` with `includeHeights:true` returns `hasHeights`, `offset 85.0`,
+33 rows x 33 columns, `byteCount 1096`; a `bogusSwitch` argument is rejected by both commands with
+the allowed-argument list in the message.
+
 ## `cell.references` — cell-scoped reference enumeration (contract 0.30, 2026-12-10)
 
 Replaces the hand-written Pascal roster scripts that scene-data and godot-product were running to

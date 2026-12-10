@@ -401,6 +401,14 @@ groups, or an exterior cell addressed by WRLD + grid) with base-object resolutio
 logical model paths, raw DATA transforms, XSCL, disabled/deleted flags and paging. No existing
 command, field or default changed, so 0.29 clients keep working.
 
+## 0.31 — decoded VHGT rows, strict arguments
+
+Additive/behavioural: `terrain.land_layers` now returns the decoded 33x33 VHGT vertex grid plus
+offset and `hasHeights` (accepting `includeHeight`, `includeHeights` and `heights`), and both
+`terrain.land_layers` and `cell.references` reject unknown arguments with `invalid_request`
+instead of silently ignoring them. Replies that were valid under 0.30 stay valid; only the
+height block and typo handling changed.
+
 ## What stays additive
 
 - New fields under `supports.*` subtrees.

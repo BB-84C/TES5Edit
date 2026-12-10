@@ -46,6 +46,28 @@ const
 type
   TxeCellRefList = array of IwbMainRecord;
 
+// Reject arguments the command does not understand instead of silently ignoring them: a typo in
+// a switch name otherwise produces a successful-looking reply with the requested data missing.
+procedure xeCellRejectUnknownArgs(const AArgs: TJsonObject; const AAllowed: array of string);
+var
+  lNames: TStringList;
+  i: Integer;
+begin
+  lNames := TStringList.Create;
+  try
+    lNames.CaseSensitive := False;
+    for i := Low(AAllowed) to High(AAllowed) do
+      lNames.Add(AAllowed[i]);
+    for i := 0 to Pred(AArgs.Count) do
+      if lNames.IndexOf(AArgs.Names[i]) < 0 then
+        raise xeAutomationInvalidRequest(Format(
+          'Automation cell.references does not accept the argument "%s"; allowed: %s',
+          [AArgs.Names[i], lNames.CommaText]));
+  finally
+    lNames.Free;
+  end;
+end;
+
 function xeCellContainer(const AElement: IwbElement): IwbContainerElementRef;
 begin
   Result := nil;
@@ -219,6 +241,8 @@ var
   lFormID, lSignature, lBaseFormID, lXlkr, lCellName: string;
   lScale: Double;
 begin
+  xeCellRejectUnknownArgs(AArgs, ['file', 'formId', 'grid', 'offset', 'limit', 'maxRefs']);
+
   lFile := xeAutomationRequirePluginFile(xeAutomationRequireStringArg(AArgs, 'file'));
   lRecord := xeAutomationResolveMainRecordInFile(lFile,
     xeAutomationRequireStringArg(AArgs, 'formId'));
