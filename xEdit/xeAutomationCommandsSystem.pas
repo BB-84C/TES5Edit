@@ -29,6 +29,8 @@ uses
   xeAutomationCommandsSession,
   xeAutomationCommandsSessionNavigation,
   xeAutomationJobs,
+  xeAutomationValueDetails,
+  xeAutomationReadSetMeasurement,
   xeAutomationRegistry;
 
 const
@@ -150,10 +152,16 @@ var
   lReverseNavigation: TJsonObject;
 begin
   Result := TJsonObject.Create;
-  // Contract 0.23 consolidates the additive lifecycle/readback surface for
-  // pending saves, in-band flush, script policy preflight, partial-mutation
-  // reporting, and the newly registered script helpers.
-  Result.S['contractVersion'] := '0.23';
+  // Additive development contract, not a release revision. Clients must check
+  // the measurement capability AND result marker; ordinary records.get is not it.
+  Result.S['contractVersion'] := '0.26';
+  xeAutomationWriteValueDetailsCapabilities(Result.O['supports'].O['elementValueDetails']);
+  xeWriteReadSetMeasurementCapabilities(Result.O['supports'].O['readSetMeasurement']);
+  if wbGameMode = gmSSE then
+    with Result.O['supports'].O['worldPersistentGrid'] do begin
+      S['command'] := 'records.query_world_persistent_grid';
+      B['continuationSupported'] := False;
+    end;
 
   xeAutomationEnsureCapabilityCommandSurface;
 

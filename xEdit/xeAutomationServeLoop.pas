@@ -12,6 +12,7 @@ interface
 
 function xeAutomationServeLoopPipeName: string;
 function xeAutomationServeLoopExitRequested: Boolean;
+function xeAutomationServeLoopDispatchDepth: Integer;
 procedure xeAutomationServeLoopStart;
 procedure xeAutomationServeLoopStop;
 procedure xeAutomationServeLoopPoll;
@@ -20,6 +21,7 @@ procedure xeAutomationServeLoopRequestExit;
 implementation
 
 uses
+  xeHostActivity,
   xeAutomationCommandsCleaning,
   xeAutomationCommandsFileHygiene,
   xeAutomationCommandsJobs,
@@ -250,7 +252,7 @@ begin
   xeAutomationServePipeNameValue := '';
 end;
 
-procedure xeAutomationServeLoopPoll;
+procedure xeAutomationServeLoopPollBody;
 var
   lRequestBytes: TBytes;
   lResponseText: string;
@@ -283,6 +285,23 @@ begin
     end;
   finally
     xeAutomationServeLoopResetPipe;
+  end;
+end;
+
+function xeAutomationServeLoopDispatchDepth: Integer;
+begin
+  Result := xeServePollDepth;
+end;
+
+procedure xeAutomationServeLoopPoll;
+begin
+  // Guard before even probing/consuming the pipe: a handler's progress pump
+  // must not consume another pending request or reset the outer request's pipe.
+  if not xeTryEnterServePoll then Exit;
+  try
+    xeAutomationServeLoopPollBody;
+  finally
+    xeLeaveServePoll;
   end;
 end;
 

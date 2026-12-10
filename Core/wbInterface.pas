@@ -5225,6 +5225,67 @@ procedure wbInitRecords;
 
 function wbGetUnknownIntString(aInt: Int64): string;
 
+type
+  // Copies describe current storage, never the original file or a file offset.
+  TwbLeafPayloadSnapshot = record
+    Payload: TBytes;
+    ValueDef: IwbValueDef;
+    Declarations: TArray<IwbNamedDef>;
+  end;
+
+  TwbStaticLeafKind = (slkUnsupported, slkFloat32, slkFloat64, slkInlineString);
+  TwbStaticLeafValue = record
+    Kind: TwbStaticLeafKind;
+    DecodedText: string;
+    DecodedUtf8ByteCount: Integer;
+  end;
+
+function wbTryDecodeStaticLeafPayload(const aElement: IwbElement;
+  const aSnapshot: TwbLeafPayloadSnapshot; aMaxDecodedUtf8Bytes: Integer;
+  out aValue: TwbStaticLeafValue; out aReason: string): Boolean;
+
+type
+  // Owned primitive diagnostics; neither definitions nor borrowed spans escape.
+  TwbReadRejectionContext = record
+    Available, MetadataComplete, HasMemberSignature: Boolean;
+    Stage, Rule, DefinitionClass: string;
+    MemberSignature: TwbSignature;
+  end;
+
+  TwbReadMaterialization = record
+    WasCold: Boolean;
+    PlannedColdBytes: Int64;
+    Reason: string;
+    MissingSignatures, IgnoredSignatures: TArray<TwbSignature>;
+    RejectionContext: TwbReadRejectionContext;
+  end;
+
+function wbQualifyReadMaterializationDef(const aDef: IwbMainRecordDef;
+  out aReason: string; aWarmDataOnly: Boolean = False): Boolean;
+function wbReadMaterializationWidth(const aDef: IwbNamedDef): Integer;
+function wbQualifyReadMaterializationValue(const aDef: IwbNamedDef; out aReason: string): Boolean;
+function wbQualifyReadMaterializationValueWithContext(const aDef: IwbNamedDef;
+  out aReason: string; out aContext: TwbReadRejectionContext): Boolean;
+
+{$IFDEF WB_READSET_REJECTION_CONTEXT_TESTS}
+function wbRunReadRejectionQualifierTests(const Report: TProc<Exception, Pointer>): Integer;
+{$ENDIF}
+
+{$IFDEF WB_READSET_TESTS}
+// Real native definitions for owned-memory fixtures, without wbRecord's global
+// registration side effects. Absent from every normal/shipping build.
+function wbCreateReadSetRecordDef(const aSignature: TwbSignature; const aName: string;
+  const aRecordFlags: IwbIntegerDefFormater;
+  const aMembers: array of IwbRecordMemberDef): IwbMainRecordDef;
+{$ENDIF}
+
+{$IFDEF WB_READSET_SF1_TESTS}
+var
+  wbReadSetSF1AddInfoCalls: Integer;
+function wbReadSetSF1CloneAfterLoad(const aDef: IwbMainRecordDef; const aSignature: TwbSignature;
+  const Callback: TwbAfterLoadCallback): IwbMainRecordDef;
+{$ENDIF}
+
 procedure wbResourcesLoaded;
 procedure wbRegisterResourcesLoadedHandler(const aHandler: TProc);
 
@@ -7947,6 +8008,279 @@ begin
     Result := TStringComparer.Ordinal;
 end;
 
+function wbReadMaterializationWidth(const aDef: IwbNamedDef): Integer;
+var
+  Obj: TObject;
+  Width: Integer;
+begin
+  Result := -1;
+  if not Assigned(aDef) then Exit;
+  Obj := aDef as TObject;
+  if Obj.ClassType = TwbSubRecordDef then Exit(wbReadMaterializationWidth(TwbSubRecordDef(Obj).srValue));
+  if Obj.ClassType = TwbFloatDef then begin
+    case TwbFloatDef(Obj).fdKind of fkSingle: Result := 4; fkDouble: Result := 8; end;
+  end else if Obj.ClassType = TwbIntegerDef then begin
+    case TwbIntegerDef(Obj).inType of
+      it0: Result := 0;
+      itU8, itS8: Result := 1;
+      itU16, itS16: Result := 2;
+      itU24: Result := 3;
+      itU32, itS32: Result := 4;
+      itU64, itS64: Result := 8;
+    end;
+    if Result >= 0 then Inc(Result, Ord(TwbIntegerDef(Obj).ndTerminator));
+  end else if Obj.ClassType = TwbStructDef then begin
+    Result := 0;
+    for var Member in TwbStructDef(Obj).stMembers do begin
+      Width := wbReadMaterializationWidth(Member);
+      if (Width < 0) or (Width > High(Integer) - Result) then Exit(-1);
+      Inc(Result, Width);
+    end;
+  end else if Obj.ClassType = TwbStringDef then begin
+    Result := TwbStringDef(Obj).sdSize;
+    if Result < 0 then Result := 0;
+  end;
+end;
+
+type
+  PwbReadRejectionContext = ^TwbReadRejectionContext;
+
+procedure StoreReadRejectionContext(out Context: TwbReadRejectionContext;
+  const Stage, Rule, DefinitionClass: string; HasClass: Boolean);
+
+  function BoundedText(const Value: string; MaxUtf8Bytes: Integer): string;
+  begin
+    // Omission is explicit. A truncated string would be a different key.
+    Result := '';
+    if Length(UTF8String(Value)) <= MaxUtf8Bytes then Result := Value
+    else Context.MetadataComplete := False;
+  end;
+
+begin
+  Context := Default(TwbReadRejectionContext);
+  Context.Available := True;
+  Context.MetadataComplete := HasClass;
+  try
+    Context.Stage := BoundedText(Stage, 64);
+    Context.Rule := BoundedText(Rule, 96);
+    Context.DefinitionClass := BoundedText(DefinitionClass, 256);
+  except
+    on E: EAccessViolation do raise;
+    on E: EInvalidPointer do raise;
+    on E: Exception do begin
+      // Diagnostic allocation/encoding must not replace the original refusal.
+      Context.Stage := ''; Context.Rule := ''; Context.DefinitionClass := '';
+      Context.MetadataComplete := False;
+    end;
+  end;
+end;
+
+function QualifyReadMaterializationValue(const aDef: IwbNamedDef; out aReason: string;
+  Context: PwbReadRejectionContext): Boolean;
+
+  function Reject(const Rule: string; Obj: TObject = nil): Boolean;
+  begin
+    Result := False;
+    if not Assigned(Context) then Exit;
+    // Obj was already obtained by the predicate. RTL ClassName is not a
+    // definition/SDK getter; never call Name, DefType, display or parent paths.
+    try
+      if Assigned(Obj) then
+        StoreReadRejectionContext(Context^, 'static-value-qualification', Rule, Obj.ClassName, True)
+      else
+        StoreReadRejectionContext(Context^, 'static-value-qualification', Rule, '', False);
+    except
+      on E: EAccessViolation do raise;
+      on E: EInvalidPointer do raise;
+      on E: Exception do begin
+        // Includes conversion of RTL's ClassName before the bounded store.
+        Context^ := Default(TwbReadRejectionContext);
+        Context.Available := True;
+      end;
+    end;
+  end;
+
+  function StaticDeclaration(const Decl: IwbNamedDef; Depth: Integer): Boolean;
+  var
+    Obj, Formatter: TObject;
+    Named: TwbNamedDef;
+  begin
+    Result := False;
+    if not Assigned(Decl) then Exit(Reject('nil_definition'));
+    if Depth > 64 then Exit(Reject('definition_depth'));
+    try Obj := Decl as TObject;
+    except on E: EInvalidCast do Exit(Reject('foreign_definition_interface')); end;
+    if not (Obj is TwbNamedDef) then Exit(Reject('foreign_definition_class', Obj));
+    Named := Obj as TwbNamedDef;
+    // Only the eagerly read/selected VALUE path reaches here. Write-only
+    // AfterSet and visibility callbacks are not executed by Init/raw copying.
+    if Assigned(Named.ndAfterLoad) then Exit(Reject('after_load_callback', Obj));
+    if Assigned(Named.ndToStr) then Exit(Reject('to_string_callback', Obj));
+    if dfDontSave in Named.defFlags then Exit(Reject('dont_save_flag', Obj));
+    if dfUnionStaticResolve in Named.defFlags then Exit(Reject('union_static_resolve_flag', Obj));
+    if Obj.ClassType = TwbSubRecordDef then begin
+      if Length(TwbSubRecordDef(Obj).soSignatures) <> 1 then Exit(Reject('subrecord_signature_count', Obj));
+      Exit(StaticDeclaration(TwbSubRecordDef(Obj).srValue, Depth + 1));
+    end;
+    if Obj.ClassType = TwbStructDef then begin
+      if Assigned(TwbStructDef(Obj).stSizeCallback) then Exit(Reject('struct_size_callback', Obj));
+      for var Member in TwbStructDef(Obj).stMembers do
+        if not StaticDeclaration(Member, Depth + 1) then Exit;
+      Exit(True);
+    end;
+    if Obj.ClassType = TwbFloatDef then begin
+      if not (TwbFloatDef(Obj).fdKind in [fkSingle, fkDouble]) then Exit(Reject('float_kind', Obj));
+      Exit(True);
+    end;
+    if Obj.ClassType = TwbIntegerDef then begin
+      if Assigned(TwbIntegerDef(Obj).inOverlayCallback) then Exit(Reject('integer_overlay_callback', Obj));
+      if TwbIntegerDef(Obj).inType = itU6to30 then Exit(Reject('integer_variable_width', Obj));
+      if Assigned(TwbIntegerDef(Obj).inFormater) then begin
+        try Formatter := TwbIntegerDef(Obj).inFormater as TObject;
+        except on E: EInvalidCast do Exit(Reject('foreign_integer_formatter_interface', Obj)); end;
+        if not ((Formatter.ClassType = TwbFormIDDefFormater) or (Formatter.ClassType = TwbFormIDChecked)) then
+          Exit(Reject('integer_formatter_class', Obj));
+      end;
+      Exit(True);
+    end;
+    if Obj.ClassType = TwbStringDef then begin
+      if Assigned(TwbStringDef(Obj).bsdFormater) then Exit(Reject('string_formatter', Obj));
+      if TwbStringDef(Obj).sdForward then Exit(Reject('string_forward', Obj));
+      Exit(True);
+    end;
+    // Arrays/unions, custom definition subclasses and callback-sized layouts
+    // are deliberately unqualified, not evaluated to guess whether they mutate.
+    Result := Reject('custom_definition_class', Obj);
+  end;
+begin
+  if Assigned(Context) then Context^ := Default(TwbReadRejectionContext);
+  Result := StaticDeclaration(aDef, 0);
+  if Result then aReason := '' else aReason := 'reached_value_definition_unsupported';
+end;
+
+function wbQualifyReadMaterializationValue(const aDef: IwbNamedDef; out aReason: string): Boolean;
+begin
+  // Compatibility path performs the same predicates, with no metadata projection.
+  Result := QualifyReadMaterializationValue(aDef, aReason, nil);
+end;
+
+function wbQualifyReadMaterializationValueWithContext(const aDef: IwbNamedDef;
+  out aReason: string; out aContext: TwbReadRejectionContext): Boolean;
+begin
+  Result := QualifyReadMaterializationValue(aDef, aReason, @aContext);
+end;
+
+{$IFDEF WB_READSET_REJECTION_CONTEXT_TESTS}
+{$I ..\Tests\Automation\wbReadRejectionQualifierTests.inc}
+{$ENDIF}
+
+function wbQualifyReadMaterializationDef(const aDef: IwbMainRecordDef;
+  out aReason: string; aWarmDataOnly: Boolean): Boolean;
+var
+  RecordDef: TwbMainRecordDef;
+
+  function NativeOuter(const Def: IwbRecordMemberDef; Depth: Integer): Boolean;
+  var
+    Obj: TObject;
+  begin
+    Result := False;
+    if not Assigned(Def) or (Depth > 64) then Exit;
+    try Obj := Def as TObject; except on E: EInvalidCast do Exit; end;
+    if Obj.ClassType = TwbSubRecordDef then Exit(True); // VALUE is deferred!
+    if Obj.ClassType = TwbSubRecordArrayDef then
+      Exit(NativeOuter(TwbSubRecordArrayDef(Obj).sraElement, Depth + 1));
+    if (Obj.ClassType = TwbSubRecordStructDef) or (Obj.ClassType = TwbSubRecordStructSKDef) then begin
+      for var Member in TwbSubRecordStructDef(Obj).srsMembers do
+        if not NativeOuter(Member, Depth + 1) then Exit;
+      Exit(True);
+    end;
+    if Obj.ClassType = TwbSubRecordUnionDef then begin
+      for var Member in TwbSubRecordUnionDef(Obj).sruMembers do
+        if not NativeOuter(Member, Depth + 1) then Exit;
+      Exit(True);
+    end;
+  end;
+begin
+  aReason := 'unsupported_read_definition';
+  Result := False;
+  if not Assigned(aDef) then Exit;
+  try
+    var Obj := aDef as TObject;
+    if Obj.ClassType <> TwbMainRecordDef then Exit;
+    RecordDef := Obj as TwbMainRecordDef;
+  except on E: EInvalidCast do Exit; end;
+  if aWarmDataOnly then begin
+    // Main Init is already complete: do not regress warm/dirty reads merely
+    // because unrelated record members use richer native definitions. Only
+    // DATA's own lazy declaration path can still initialize on this read.
+    for var Member in RecordDef.recMembers do begin
+      var Obj: TObject;
+      try Obj := Member as TObject;
+      except on E: EInvalidCast do begin aReason := 'foreign_member_definition'; Exit; end; end;
+      if Obj.ClassType = TwbSubRecordDef then
+        for var Sig in TwbSubRecordDef(Obj).soSignatures do
+          if Sig = 'DATA' then begin
+            Result := wbQualifyReadMaterializationValue(Member, aReason);
+            Exit;
+          end;
+    end;
+    aReason := 'warm_data_declaration_unsupported'; Exit;
+  end;
+  // Successful MainRecord.Init never invokes AddInfo/display/AfterSet. Reject
+  // parse errors before those paths, and guard other callbacks WHERE reached.
+  if Assigned(RecordDef.ndAfterLoad) then begin
+    aReason := 'record_callback_unsupported'; Exit;
+  end;
+  if Length(RecordDef.recMembers) > 256 then begin aReason := 'member_set_unsupported'; Exit; end;
+  for var Member in RecordDef.recMembers do
+    if not NativeOuter(Member, 0) then begin aReason := 'outer_definition_unsupported'; Exit; end;
+  aReason := ''; Result := True;
+end;
+
+{$IFDEF WB_READSET_SF1_TESTS}
+function wbReadSetSF1CloneAfterLoad(const aDef: IwbMainRecordDef; const aSignature: TwbSignature;
+  const Callback: TwbAfterLoadCallback): IwbMainRecordDef;
+var
+  Original, Cloned: TwbMainRecordDef;
+  Member: TwbNamedDef;
+  Obj: TObject;
+begin
+  Original := (aDef as TObject) as TwbMainRecordDef;
+  Cloned := TwbMainRecordDef.Clone(Original);
+  Result := Cloned;
+  for var I := 0 to High(Cloned.recMembers) do
+    for var J := 0 to Cloned.recMembers[I].SignatureCount - 1 do
+      if Cloned.recMembers[I].Signatures[J] = aSignature then begin
+        Obj := Cloned.recMembers[I] as TObject;
+        if Obj.ClassType = TwbSubRecordDef then
+          Member := TwbSubRecordDef.Clone(Obj as TwbSubRecordDef)
+        else if Obj.ClassType = TwbSubRecordStructDef then
+          Member := TwbSubRecordStructDef.Clone(Obj as TwbSubRecordStructDef)
+        else
+          raise Exception.Create('SF1 spy requires a plain subrecord or native RStruct');
+        Member.ndAfterLoad := Callback;
+        // Keep the real native parent/initialization rules. Never mutate the
+        // registered definition through an aliased unlocked interface.
+        Cloned.recMembers[I] := Member.SetParent(Cloned, False) as IwbRecordMemberDef;
+        (Result as IwbDefInternal).InitFromParent(nil);
+        Exit;
+      end;
+  raise Exception.Create('SF1 spy signature not found');
+end;
+{$ENDIF}
+
+{$IFDEF WB_READSET_TESTS}
+function wbCreateReadSetRecordDef(const aSignature: TwbSignature; const aName: string;
+  const aRecordFlags: IwbIntegerDefFormater;
+  const aMembers: array of IwbRecordMemberDef): IwbMainRecordDef;
+begin
+  // Same concrete constructor and parameter order as wbRecord, but deliberately
+  // no append to wbRecordDefs/wbRefRecordDefs or write to wbRecordDefHashMap.
+  Result := TwbMainRecordDef.Create(cpNormal, False, aSignature, aName, nil,
+    aRecordFlags, aMembers, False, nil, nil, nil, False);
+end;
+{$ENDIF}
+
 function wbRecord(const aSignature       : TwbSignature;
                   const aName            : string;
                   const aKnownSRs        : PwbKnownSubRecordSignatures;
@@ -10537,8 +10871,10 @@ end;
 procedure TwbNamedDef.AfterLoad(const aElement: IwbElement);
 begin
   Used(nil, '');
-  if Assigned(ndAfterLoad) then
+  if Assigned(ndAfterLoad) then begin
+    if wbReadMaterializationGuardActive then wbRejectReadMaterialization('reached_afterload_callback');
     ndAfterLoad(aElement);
+  end;
 end;
 
 
@@ -10849,9 +11185,11 @@ end;
 
 function TwbMainRecordDef.AdditionalInfoFor(const aMainRecord: IwbMainRecord): string;
 begin
-  if (wbCopyIsRunning = 0) and Assigned(recAddInfoCallback) then
+  if (wbCopyIsRunning = 0) and Assigned(recAddInfoCallback) then begin
+    if wbReadMaterializationGuardActive then wbRejectReadMaterialization('reached_addinfo_callback');
+    {$IFDEF WB_READSET_SF1_TESTS}Inc(wbReadSetSF1AddInfoCalls);{$ENDIF}
     Result := recAddInfoCallback(aMainRecord)
-  else
+  end else
     Result := '';
 end;
 
@@ -10905,8 +11243,10 @@ end;
 function TwbMainRecordDef.BuildIndexKeys(const aMainRecord: IwbMainRecord; var aIndexKeys: TwbIndexKeys): Boolean;
 begin
   Result := Assigned(recBuildIndexKeys);
-  if Result then
+  if Result then begin
+    if wbReadMaterializationGuardActive then wbRejectReadMaterialization('reached_index_keys_callback');
     recBuildIndexKeys(aMainRecord, aIndexKeys);
+  end;
 end;
 
 constructor TwbMainRecordDef.Clone(const aSource: TwbDef);
@@ -11506,9 +11846,10 @@ end;
 
 function TwbMainRecordDef.GetEditorID(const aSubRecord: IwbSubRecord): string;
 begin
-  if Assigned(recGetEditorIDCallback) then
+  if Assigned(recGetEditorIDCallback) then begin
+    if wbReadMaterializationGuardActive then wbRejectReadMaterialization('reached_editor_id_callback');
     Result := recGetEditorIDCallback(aSubRecord)
-  else
+  end else
     Result := aSubRecord.EditValue;
 end;
 
@@ -11539,9 +11880,10 @@ end;
 
 function TwbMainRecordDef.GetGridCell(const aSubRecord: IwbSubRecord; out aGridCell: TwbGridCell): Boolean;
 begin
-  if Assigned(recGetGridCellCallback) then
+  if Assigned(recGetGridCellCallback) then begin
+    if wbReadMaterializationGuardActive then wbRejectReadMaterialization('reached_grid_callback');
     Result := recGetGridCellCallback(aSubRecord, aGridCell)
-  else begin
+  end else begin
     Result := True;
     with aGridCell, aSubRecord do begin
       X := ElementNativeValues['X'];
@@ -11598,8 +11940,13 @@ function TwbSubRecordDef.CanHandle(const aContainer     : IwbContainerElementRef
 
 begin
   Result := inherited CanHandle(aContainer, aSignature, aDataContainer);
-  if Result and srSizeMatch and Assigned(aDataContainer) and Assigned(srValue) then
+  if Result and srSizeMatch and Assigned(aDataContainer) and Assigned(srValue) then begin
+    if wbReadMaterializationGuardActive then begin
+      var Reason: string;
+      if not wbQualifyReadMaterializationValue(srValue, Reason) then wbRejectReadMaterialization('reached_size_match:' + Reason);
+    end;
     Result := aDataContainer.DataSize = srValue.DefaultSize[nil, nil, nil];
+  end;
 end;
 
 constructor TwbSubRecordDef.Clone(const aSource: TwbDef);
@@ -12183,9 +12530,10 @@ end;
 
 function TwbSubRecordArrayDef.GetSorted(const aContainer: IwbContainer): Boolean;
 begin
-  if Assigned(sraIsSorted) then
+  if Assigned(sraIsSorted) then begin
+    if wbReadMaterializationGuardActive then wbRejectReadMaterialization('reached_array_sorted_callback');
     Result := sraIsSorted(aContainer)
-  else
+  end else
     Result := sraSorted;
 end;
 
@@ -12701,6 +13049,7 @@ function TwbSubRecordUnionDef.CanHandle(const aContainer     : IwbContainerEleme
                                                              : Boolean;
 begin
   if Assigned(sruDecider) then begin
+    if wbReadMaterializationGuardActive then wbRejectReadMaterialization('reached_runion_decider');
     var lDecidedMemberIdx := sruDecider(aContainer);
     if (lDecidedMemberIdx >= Low(sruMembers)) and
        (lDecidedMemberIdx <= High(sruMembers)) and
@@ -12838,6 +13187,7 @@ function TwbSubRecordUnionDef.GetMemberFor(const aContainer     : IwbContainerEl
                                                                 : IwbRecordMemberDef;
 begin
   if Assigned(sruDecider) then begin
+    if wbReadMaterializationGuardActive then wbRejectReadMaterialization('reached_runion_decider');
     var lDecidedMemberIdx := sruDecider(aContainer);
     if (lDecidedMemberIdx >= Low(sruMembers)) and
        (lDecidedMemberIdx <= High(sruMembers)) and
@@ -12857,6 +13207,7 @@ function TwbSubRecordUnionDef.GetMemberIndexFor(const aContainer     : IwbContai
                                                                      : Integer;
 begin
   if Assigned(sruDecider) then begin
+    if wbReadMaterializationGuardActive then wbRejectReadMaterialization('reached_runion_decider');
     var lDecidedMemberIdx := sruDecider(aContainer);
     if (lDecidedMemberIdx >= Low(sruMembers)) and
        (lDecidedMemberIdx <= High(sruMembers)) and
@@ -16547,6 +16898,136 @@ begin
     Result := False;
     aDecoded := '';
   end;
+end;
+
+function wbTryDecodeStaticLeafPayload(const aElement: IwbElement;
+  const aSnapshot: TwbLeafPayloadSnapshot; aMaxDecodedUtf8Bytes: Integer;
+  out aValue: TwbStaticLeafValue; out aReason: string): Boolean;
+var
+  Declaration: IwbNamedDef;
+  Named: TwbNamedDef;
+  FloatDef: TwbFloatDef;
+  StringDef: TwbStringDef;
+  Encoding: TEncoding;
+  Bytes: TBytes;
+  Text: string;
+  Count, I, Utf8Count: Integer;
+  Bound: Int64;
+  Obj: TObject;
+
+  function Fail(const Reason: string): Boolean;
+  begin
+    aReason := Reason;
+    Result := False;
+  end;
+begin
+  aValue := Default(TwbStaticLeafValue);
+  aReason := '';
+  Result := False;
+  if not Assigned(aSnapshot.ValueDef) or (Length(aSnapshot.Declarations) = 0)
+    or (aSnapshot.Declarations[0] <> aSnapshot.ValueDef) then
+    Exit(Fail('missing_declaration'));
+  // Inspect local concrete definitions, not virtual size/formatter/resolver
+  // methods. In particular compressed/chapter structs are NOT plain structs.
+  for Declaration in aSnapshot.Declarations do begin
+    if not Assigned(Declaration) then
+      Exit(Fail('missing_declaration'));
+    try
+      Obj := Declaration as TObject;
+    except
+      on E: EInvalidCast do Exit(Fail('foreign_definition'));
+    end;
+    if not (Obj is TwbNamedDef) then
+      Exit(Fail('foreign_definition'));
+    Named := Obj as TwbNamedDef;
+    if not ((Named.ClassType = TwbSubRecordDef) or (Named.ClassType = TwbStructDef)
+      or (Named.ClassType = TwbFloatDef) or (Named.ClassType = TwbStringDef)) then
+      Exit(Fail('unsupported_declaration'));
+    if Assigned(Named.ndAfterLoad) or Assigned(Named.ndToStr) then
+      Exit(Fail('declaration_callback'));
+    if [dfDontSave, dfUnionStaticResolve] * Named.defFlags <> [] then
+      Exit(Fail('dynamic_declaration'));
+    if (Named.ClassType = TwbStructDef)
+      and Assigned(TwbStructDef(Named).stSizeCallback) then
+      Exit(Fail('struct_size_callback'));
+  end;
+  Obj := aSnapshot.ValueDef as TObject;
+  if Obj.ClassType = TwbFloatDef then begin
+    FloatDef := Obj as TwbFloatDef;
+    // Normalizers/scales are intentionally not called. DATA angles are stored
+    // radians even when the normal UI displays degrees.
+    case FloatDef.fdKind of
+      fkSingle: begin
+        if Length(aSnapshot.Payload) <> 4 then Exit(Fail('float_width'));
+        aValue.Kind := slkFloat32;
+      end;
+      fkDouble: begin
+        if Length(aSnapshot.Payload) <> 8 then Exit(Fail('float_width'));
+        aValue.Kind := slkFloat64;
+      end;
+    else
+      Exit(Fail('unsupported_float_kind'));
+    end;
+    Exit(True);
+  end;
+  if Obj.ClassType <> TwbStringDef then
+    Exit(Fail('unsupported_leaf_definition'));
+  StringDef := Obj as TwbStringDef;
+  if (StringDef.sdSize <> 0) or StringDef.sdForward or StringDef.ndTerminator
+    or Assigned(StringDef.bsdFormater) then
+    Exit(Fail('unsupported_string_definition'));
+  if Assigned(aElement) and (esLocalized in aElement.ElementStates) then
+    Exit(Fail('localized_string'));
+  Count := Length(aSnapshot.Payload);
+  if (Count = 0) or (aSnapshot.Payload[Count - 1] <> 0) then
+    Exit(Fail('unterminated_string'));
+  I := 0;
+  while (I < Count) and (aSnapshot.Payload[I] <> 0) do
+    Inc(I);
+  Count := I;
+  while I < Length(aSnapshot.Payload) do begin
+    if aSnapshot.Payload[I] <> 0 then
+      Exit(Fail('string_trailing_garbage'));
+    Inc(I);
+  end;
+  Encoding := StringDef.bsdGetEncoding(aElement);
+  // Only these exact RTL classes have an audited byte-NUL and allocation bound.
+  // Unknown/custom encoding classes are refused BEFORE virtual decoding calls.
+  // The RTL ASCII singleton is TMBCSEncoding (GetASCII), not a separate class.
+  if not Assigned(Encoding) or not ((Encoding.ClassType = TMBCSEncoding)
+    or (Encoding.ClassType = TUTF8Encoding)) then
+    Exit(Fail('unsupported_encoding'));
+  try
+    Bound := Encoding.GetMaxCharCount(Count);
+    if Bound < Count then Bound := Count; // also covers native UTF-8 autodetect
+    Bound := Bound * 3; // worst case UTF-8 bytes per UTF-16 code unit
+    if (aMaxDecodedUtf8Bytes < 0) or (Bound > aMaxDecodedUtf8Bytes) then
+      Exit(Fail('decoded_preflight_budget:' + IntToStr(Bound)));
+    Bytes := Copy(aSnapshot.Payload, 0, Count);
+    // Explicit UTF-8 must fail on malformed bytes even when the selected RTL
+    // singleton is configured to substitute replacement characters. This is
+    // validation only; decoding still uses xEdit's selected native encoding.
+    if (Count > 0) and (Encoding.CodePage = CP_UTF8)
+      and (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
+        PAnsiChar(@Bytes[0]), Count, nil, 0) = 0) then
+      Exit(Fail('native_decode_failed'));
+    if not ((dfTranslatable in StringDef.defFlags)
+      and not Assigned(StringDef.bsdEncodingOverride)
+      and not (Assigned(aElement) and Assigned(aElement._File)
+        and aElement._File.HasExplicitEncodingOverride)
+      and TryDecodeUtf8(Bytes, Text)) then
+      Text := Encoding.GetString(Bytes);
+    Utf8Count := TEncoding.UTF8.GetByteCount(Text);
+    if Utf8Count > aMaxDecodedUtf8Bytes then
+      Exit(Fail('decoded_budget:' + IntToStr(Utf8Count)));
+  except
+    // No hex-as-success fallback, Used tracking, logging or formatter callbacks.
+    on E: Exception do Exit(Fail('native_decode_failed'));
+  end;
+  aValue.Kind := slkInlineString;
+  aValue.DecodedText := Text;
+  aValue.DecodedUtf8ByteCount := Utf8Count;
+  Result := True;
 end;
 
 { TwbStringDef }

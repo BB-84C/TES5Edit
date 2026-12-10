@@ -53,13 +53,39 @@ end;
 function xeAutomationSanitizeRequestLogValue(const aValue: string): string;
 const
   CxeAutomationMaxRequestLogValueLength = 120;
+var
+  lTruncated: Boolean;
 begin
-  Result := StringReplace(aValue, #13, ' ', [rfReplaceAll]);
+  // Bound the work BEFORE replacing/formatting: correlation and error strings
+  // may be megabytes long even when the diagnostic itself is only 120 chars.
+  lTruncated := Length(aValue) > CxeAutomationMaxRequestLogValueLength;
+  Result := Copy(aValue, 1, CxeAutomationMaxRequestLogValueLength);
+  Result := StringReplace(Result, #13, ' ', [rfReplaceAll]);
   Result := StringReplace(Result, #10, ' ', [rfReplaceAll]);
   Result := StringReplace(Result, #9, ' ', [rfReplaceAll]);
   Result := Trim(Result);
-  if Length(Result) > CxeAutomationMaxRequestLogValueLength then
-    Result := Copy(Result, 1, CxeAutomationMaxRequestLogValueLength) + '...';
+  if lTruncated then
+    Result := Result + '...';
+end;
+
+function xeAutomationCorrelationLogSummary(const aRequest: TJsonObject; const aName: string): string;
+begin
+  // Correlation is arbitrary JSON, not a string field. Never cast compound/null
+  // values or serialize their contents just for logging; the wire echo still
+  // copies Values verbatim and independently retains both keys and their types.
+  // JDO represents parsed null as jdtObject with a nil object, not jdtNone.
+  if aRequest.IsNull(aName) then
+    Exit('[null]');
+  case aRequest.Types[aName] of
+    jdtObject: Result := '[object]';
+    jdtArray: Result := '[array]';
+    jdtNone: Result := '[null]';
+    jdtString, jdtInt, jdtLong, jdtULong, jdtFloat, jdtBool,
+    jdtDateTime, jdtUtcDateTime:
+      Result := xeAutomationSanitizeRequestLogValue(aRequest.S[aName]);
+  else
+    Result := '[unknown]';
+  end;
 end;
 
 procedure xeAutomationTryGetRequestCorrelation(const aRequest: TJsonObject;
@@ -73,10 +99,10 @@ begin
 
   if aRequest.Contains('requestId') then begin
     aCorrelationName := 'requestId';
-    aCorrelationValue := xeAutomationSanitizeRequestLogValue(aRequest.S['requestId']);
+    aCorrelationValue := xeAutomationCorrelationLogSummary(aRequest, 'requestId');
   end else if aRequest.Contains('id') then begin
     aCorrelationName := 'id';
-    aCorrelationValue := xeAutomationSanitizeRequestLogValue(aRequest.S['id']);
+    aCorrelationValue := xeAutomationCorrelationLogSummary(aRequest, 'id');
   end;
 end;
 
@@ -282,13 +308,22 @@ begin
   // This breadcrumb intentionally logs only stable command/correlation/target metadata.
   // Raw args can contain large payloads (scripts, values, paths) and would make
   // the Messages panel noisy for operators while duplicating request-file truth.
-  wbProgress(xeAutomationBuildRequestLogLine(aCommand, aRequest, aArgs), True);
+  try
+    wbProgress(xeAutomationBuildRequestLogLine(aCommand, aRequest, aArgs), True);
+  except
+    // Messages are best effort. A malformed diagnostic field or a GUI progress
+    // callback must not change execution or recursively break the error envelope.
+  end;
 end;
 
 procedure xeAutomationLogResultToMessages(const aCommand: string; const aRequest: TJsonObject;
   aOk: Boolean; const aErrorCode, aErrorMessage: string);
 begin
-  wbProgress(xeAutomationBuildResultLogLine(aCommand, aRequest, aOk, aErrorCode, aErrorMessage), True);
+  try
+    wbProgress(xeAutomationBuildResultLogLine(aCommand, aRequest, aOk, aErrorCode, aErrorMessage), True);
+  except
+    // In particular this is also safe on a typed-error/preflight-refusal path.
+  end;
 end;
 
 function xeAutomationBuildErrorResponseText(const aCommand, aCode, aMessage: string;
@@ -311,6 +346,48 @@ begin
   finally
     lResponse.Free;
   end;
+end;
+
+function xeAutomationIsReadSetMeasurement(const Command: string; const Args: TJsonObject): Boolean;
+begin
+  // Classification only; the production handler owns strict option validation.
+  // Other commands/false/omitted flags must keep the legacy transport path.
+  Result := SameText(Trim(Command), 'records.get') and Assigned(Args)
+    and Args.Contains('includeReadSetMeasurement')
+    and (Args.Types['includeReadSetMeasurement'] = jdtBool)
+    and Args.B['includeReadSetMeasurement'];
+end;
+
+function xeAutomationReadSetEnvelopeError(const Command: string; const Request: TJsonObject;
+  ObservedBytes: Int64): string;
+var Details: TJsonObject;
+begin
+  Details := TJsonObject.Create;
+  try
+    Details.S['reason'] := 'response_envelope_budget';
+    Details.L['limitBytes'] := xeAutomationReadSetEnvelopeMaxBytes;
+    Details.L['observedBytes'] := ObservedBytes;
+    Result := xeAutomationBuildErrorResponseText(Command,
+      xeAutomationErrorReadSetMeasurementBudgetExceeded,
+      'Readset measurement response exceeds its envelope budget', Request, Details);
+  finally Details.Free; end;
+end;
+
+procedure xeAutomationPreflightReadSetCorrelation(const Command: string; const Request: TJsonObject);
+var Details: TJsonObject; ReservedError: string;
+begin
+  // Reserve the fixed replacement error with its largest Int64 count BEFORE
+  // execution. Then even an oversized error can be replaced without dropping or
+  // truncating either correlation value. Both original JSON types are retained.
+  ReservedError := xeAutomationReadSetEnvelopeError(Command, Request, High(Int64));
+  if TEncoding.UTF8.GetByteCount(ReservedError) <= xeAutomationReadSetEnvelopeMaxBytes then Exit;
+  Details := TJsonObject.Create;
+  try
+    Details.S['reason'] := 'correlation_envelope_budget';
+    Details.B['correlationEchoed'] := False;
+    raise xeAutomationNewError(xeAutomationErrorInvalidRequest,
+      'Correlation does not fit the measurement envelope budget', Details);
+  finally Details.Free; end;
 end;
 
 function xeAutomationCanWriteCliResponse(const aResponsePath: string): Boolean;
@@ -363,6 +440,9 @@ var
   lArgs: TJsonObject;
   lResult: TJsonObject;
   lResponse: TJsonObject;
+  lMeasurement, lCorrelationFits: Boolean;
+  lObservedBytes: Int64;
+  lLogCode, lLogMessage: string;
 begin
   lCommand := '';
   aSucceeded := False;
@@ -371,6 +451,10 @@ begin
   lArgs := nil;
   lResult := nil;
   lResponse := nil;
+  lMeasurement := False;
+  lCorrelationFits := True;
+  lLogCode := '';
+  lLogMessage := '';
   try
     try
       lRequestBase := TJsonBaseObject.ParseUtf8(aRequestText);
@@ -397,7 +481,17 @@ begin
         raise xeAutomationInvalidRequest(E.Message);
     end;
 
-    xeAutomationLogRequestToMessages(lCommand, lRequest, lArgs);
+    lMeasurement := xeAutomationIsReadSetMeasurement(lCommand, lArgs);
+    if lMeasurement then begin
+      lCorrelationFits := False;
+      xeAutomationPreflightReadSetCorrelation(lCommand, lRequest);
+      lCorrelationFits := True;
+    end;
+    // MainForm progress can pump messages. Only the legacy path keeps its old
+    // early breadcrumb; measurement must parse and acquire its cold readset
+    // before ANY host diagnostic callback can run/reenter the editor.
+    if not lMeasurement then
+      xeAutomationLogRequestToMessages(lCommand, lRequest, lArgs);
 
     // Request execution is registry-driven so serve mode can deliberately expand
     // the command surface only after xEdit has loaded the in-memory session.
@@ -411,16 +505,26 @@ begin
     lResponse.S['command'] := lCommand;
     lResponse.O['result'] := lResult;
     lResult := nil;
-    xeAutomationLogResultToMessages(lCommand, lRequest, True, '', '');
     aSucceeded := True;
     Result := lResponse.ToJSON(True);
   except
     on E: ExeAutomationError do begin
-      xeAutomationLogResultToMessages(lCommand, lRequest, False, E.Code, E.Message);
-      Result := xeAutomationBuildErrorResponseText(lCommand, E.Code, E.Message, lRequest, E.Details);
+      aSucceeded := False;
+      lLogCode := E.Code;
+      lLogMessage := E.Message;
+      if not lMeasurement then
+        xeAutomationLogResultToMessages(lCommand, lRequest, False, E.Code, E.Message);
+      if lCorrelationFits then
+        Result := xeAutomationBuildErrorResponseText(lCommand, E.Code, E.Message, lRequest, E.Details)
+      else
+        Result := xeAutomationBuildErrorResponseText(lCommand, E.Code, E.Message, nil, E.Details);
     end;
     on E: Exception do begin
-      xeAutomationLogResultToMessages(lCommand, lRequest, False, xeAutomationErrorInternalError, E.Message);
+      aSucceeded := False;
+      lLogCode := xeAutomationErrorInternalError;
+      lLogMessage := E.Message;
+      if not lMeasurement then
+        xeAutomationLogResultToMessages(lCommand, lRequest, False, xeAutomationErrorInternalError, E.Message);
       Result := xeAutomationBuildErrorResponseText(
         lCommand,
         xeAutomationErrorInternalError,
@@ -429,6 +533,27 @@ begin
       );
     end;
   end;
+
+  if lMeasurement then begin
+    // Check the serialized COMPLETE compact success/error envelope, not a result
+    // subtree or a UTF16 count. Keep the old output policy for every other path.
+    lObservedBytes := TEncoding.UTF8.GetByteCount(Result);
+    if lObservedBytes > xeAutomationReadSetEnvelopeMaxBytes then begin
+      aSucceeded := False;
+      Result := xeAutomationReadSetEnvelopeError(lCommand, lRequest, lObservedBytes);
+      lLogCode := xeAutomationErrorReadSetMeasurementBudgetExceeded;
+      lLogMessage := 'response_envelope_budget';
+    end;
+  end;
+
+  if lMeasurement then begin
+    // Defer BOTH breadcrumbs until handler completion/rejection and final JSON
+    // construction/budgeting. A callback can fail or pump, but cannot warm the
+    // readset before strict validation/admission or invalidate the built bytes.
+    xeAutomationLogRequestToMessages(lCommand, lRequest, lArgs);
+    xeAutomationLogResultToMessages(lCommand, lRequest, aSucceeded, lLogCode, lLogMessage);
+  end else if aSucceeded then
+    xeAutomationLogResultToMessages(lCommand, lRequest, True, '', '');
 
   lResponse.Free;
   lResult.Free;

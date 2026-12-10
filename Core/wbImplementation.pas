@@ -81,7 +81,63 @@ function wbGetGameMasterFile: IwbFile;
 
 function wbCreateKeepAliveRoot: IwbKeepAliveRoot;
 
+// No lazy pointer/definition getters: invalid storage is refused, not rebuilt.
+function wbTryCopyStableLeafPayload(const aElement: IwbElement;
+  aMaxPayloadBytes: Integer; out aSnapshot: TwbLeafPayloadSnapshot;
+  out aReason: string): Boolean;
+function wbTryMaterializeExistingMembers(const aRecord: IwbMainRecord;
+  aMaxColdRecordBytes: Int64; out aDiagnostic: TwbReadMaterialization): Boolean;
+function wbTryMaterializeExistingMembersWithContext(const aRecord: IwbMainRecord;
+  aMaxColdRecordBytes: Int64; out aDiagnostic: TwbReadMaterialization): Boolean;
+{$IFDEF WB_READSET_REJECTION_CONTEXT_TESTS}
+function wbRunReadRejectionNativeTests(const Report: TProc<Exception, Pointer>): Integer;
+{$ENDIF}
+function wbReadMaterializationGuardActive: Boolean;
+procedure wbRejectReadMaterialization(const Reason: string);
+function wbTryGetReadMaterializationData(const aRecord: IwbMainRecord;
+  out aData: IwbElement; out aReason: string): Boolean;
+{$IFDEF WB_STABLE_LEAF_TESTS}
+procedure wbRunStableLeafCoreTests;
+{$ENDIF}
+
+{$IFDEF WB_READSET_TESTS}
+type
+  IwbReadSetTestGraph = interface
+    ['{6A76379E-D292-4708-B071-67E455D945CF}']
+    function GetFiles: TArray<IwbFile>;
+    function GetTargetID: Cardinal;
+    function GetMutableID: Cardinal;
+    procedure ChangeOwnedPayload(Bits: Cardinal);
+    function DirtyFileCount: Integer;
+    procedure ArmPinObservation;
+    function PinObservation: Boolean;
+    function LookupCount: Integer;
+    procedure AddUnrelatedRecords;
+    function AddPartialTail: IwbMainRecord;
+    procedure ClearPartialTailFlag;
+  end;
+function wbCreateReadSetTestGraph(WithUnresolved: Boolean): IwbReadSetTestGraph;
+function wbReadSetTestHeaderSize: Integer;
+{$ENDIF}
+
+{$IFDEF WB_READSET_HOST_TESTS}
+  {$IFNDEF WB_READSET_TESTS}{$MESSAGE FATAL 'Cold readset tests require WB_READSET_TESTS'}{$ENDIF}
+function wbRunReadSetColdCoreTests(const Report: TProc<Exception, Pointer>): Integer;
+function wbReadSetColdCurrentCase: string;
+function wbCreateReadSetColdGraph(IncludeName, IncludeData: Boolean; out ColdID: Cardinal): IwbReadSetTestGraph;
+{$ENDIF}
+{$IFDEF WB_READSET_DIAGNOSTIC_INTEGRATION_TESTS}
+  {$IFNDEF WB_READSET_HOST_TESTS}{$MESSAGE FATAL 'Diagnostic graph requires existing cold factories'}{$ENDIF}
+function wbCreateReadSetDiagnosticGraph(Kind: Integer;
+  out FixtureIDs: TArray<Cardinal>): IwbReadSetTestGraph;
+var wbReadSetDiagnosticCallbackCalls: Integer;
+{$ENDIF}
+
 function wbBeginKeepAlive: Integer;
+{$IFDEF WB_READSET_SF1_TESTS}
+function wbRunReadSetSF1CoreTests(const Report: TProc<Exception, Pointer>): Integer;
+function wbReadSetSF1CurrentCase: string;
+{$ENDIF}
 function wbEndKeepAlive: Integer;
 
 function wbFormIDFromIdentity(aFormIDBase, aFormIDNameBase: Byte; aIdentity: string): TwbFormID;
@@ -94,6 +150,9 @@ implementation
 
 uses
   TypInfo,
+  {$IFDEF WB_READSET_TESTS}
+  System.Generics.Defaults,
+  {$ENDIF}
   lz4io,
   wbLocalization,
   wbHelpers,
@@ -101,6 +160,13 @@ uses
 
 const
   EmptyPtr: AnsiChar = #0;
+
+{$IFDEF WB_STABLE_LEAF_TESTS}
+// Compiled only into the standalone console tests, never the shipping project.
+var
+  LeafTestPointerCalls, LeafTestResolveCalls, LeafTestRebuildCalls,
+  LeafTestSetterCalls, LeafTestDisplayCalls: Integer;
+{$ENDIF}
 
 Type
   EFileNoSlotExecption = class(Exception);  // helper type, to ignore this exception during debugging sessions.
@@ -551,6 +617,9 @@ type
     cntRefsBuildAt   : Integer;
     cntCollapesGen   : Integer;
 
+    {$IFDEF WB_READSET_TESTS}
+    constructor CreateReadSetParent(const Parent: IwbContainer);
+    {$ENDIF}
     function _AddRef: Integer; override; stdcall;
     function _Release: Integer; override; stdcall;
 
@@ -777,6 +846,9 @@ type
     flAllowHardcodedRangeUse : Boolean;
     flHardcodedGeneration    : Integer;
 
+    {$IFDEF WB_READSET_TESTS}
+    constructor CreateReadSetFixture(const Name: string; Slot: TwbFileID; Ordinal: Integer);
+    {$ENDIF}
     procedure flOpenFile; virtual;
     procedure flCloseFile; virtual;
     procedure flProgress(const aStatus: string);
@@ -1232,6 +1304,10 @@ type
 
     mrIndexKeys         : TwbIndexKeys;
 
+    {$IFDEF WB_READSET_TESTS}
+    constructor CreateReadSetFixture(const Parent: IwbContainer; Header: Pointer;
+      const Definition: IwbMainRecordDef);
+    {$ENDIF}
     function mrStruct: PwbMainRecordStruct; inline;
 
     procedure mrInvalidateNameCache;
@@ -1924,6 +2000,9 @@ type
     grStates      : TwbGroupStates;
     grDuplicateOf : IwbGroupRecord;
   protected
+    {$IFDEF WB_READSET_TESTS}
+    constructor CreateReadSetFixture(const Parent: IwbContainer; Header: Pointer);
+    {$ENDIF}
     constructor Create(const aContainer  : IwbContainer;
                        const aSignature  : TwbSignature); overload;
     constructor Create(const aContainer  : IwbContainer;
@@ -3136,6 +3215,73 @@ var
   Files : array of IwbFile;
   FilesMap: TStringList;
 
+{$IFDEF WB_READSET_TESTS}
+procedure wbReadSetObserveLookup; forward;
+{$ENDIF}
+
+type
+  TwbReadMemberSet = set of Byte;
+  EReadMaterializationRejected = class(Exception);
+  PwbReadInitGuard = ^TwbReadInitGuard;
+  TwbReadInitGuard = record
+    Target: TwbMainRecord;
+    Missing, Ignored: TArray<TwbSignature>;
+    IncludeRejectionContext: Boolean;
+    RejectionContext: TwbReadRejectionContext;
+  end;
+threadvar
+  ReadInitGuard: PwbReadInitGuard;
+  ReadInitExecutingRecord: TwbMainRecord;
+{$IFDEF WB_READSET_REJECTION_CONTEXT_TESTS}
+var
+  ReadRejectionTestBeforeValidate: TProc;
+{$ENDIF}
+{$IFDEF WB_READSET_HOST_TESTS}
+var
+  ReadTestInitCalls, ReadTestRequiredAssignCalls, ReadTestAfterLoadCalls: Integer;
+  ReadTestRaiseInGuard: Boolean;
+{$ENDIF}
+{$IFDEF WB_READSET_SF1_TESTS}
+var
+  SF1VMADInitCalls: Integer;
+{$ENDIF}
+
+procedure ReadRemember(var Signatures: TArray<TwbSignature>; const Signature: TwbSignature);
+begin
+  for var Existing in Signatures do if Existing = Signature then Exit;
+  SetLength(Signatures, Length(Signatures) + 1); Signatures[High(Signatures)] := Signature;
+end;
+
+function wbReadMaterializationGuardActive: Boolean;
+begin
+  Result := Assigned(ReadInitGuard) and (ReadInitExecutingRecord = ReadInitGuard.Target);
+end;
+
+procedure wbRejectReadMaterialization(const Reason: string);
+begin raise EReadMaterializationRejected.Create(Reason); end;
+
+procedure ReadCheckSpan(Base, Limit: Pointer; Minimum: NativeUInt; const Reason: string);
+begin
+  if not Assigned(Base) or not Assigned(Limit) or (NativeUInt(Limit) < NativeUInt(Base))
+    or (NativeUInt(Limit) - NativeUInt(Base) < Minimum) then wbRejectReadMaterialization(Reason);
+end;
+
+procedure ReadValidatePresent(const Rec: TwbMainRecord; const Present: TwbReadMemberSet);
+begin
+  {$IFDEF WB_READSET_REJECTION_CONTEXT_TESTS}
+  if Assigned(ReadRejectionTestBeforeValidate) then ReadRejectionTestBeforeValidate();
+  {$ENDIF}
+  {$IFDEF WB_READSET_HOST_TESTS}
+  if ReadTestRaiseInGuard then raise Exception.Create('injected_read_init_failure');
+  {$ENDIF}
+  if not (Rec.mrStruct.mrsFlags.IsDeleted or Rec.GetIsPartialForm) then
+    for var I := 0 to Rec.mrDef.MemberCount - 1 do
+      if Rec.mrDef.Members[I].Required and not (I in Present) then
+        ReadRemember(ReadInitGuard.Missing, Rec.mrDef.Members[I].DefaultSignature);
+  if Length(ReadInitGuard.Missing) > 0 then
+    raise EReadMaterializationRejected.Create('missing_required_members');
+end;
+
 constructor TwbFile.Create(const aFileName: string; aLoadOrder: Integer; aCompareTo: string; aStates: TwbFileStates; aData: TBytes);
 var
   s: string;
@@ -3502,6 +3648,7 @@ function TwbFile.FindFormID(aFormID: TwbFormID; var Index: Integer; aNewMasters:
 var
   L, H, I, C: Integer;
 begin
+  {$IFDEF WB_READSET_TESTS}wbReadSetObserveLookup;{$ENDIF}
   Result := False;
   if not flFormIDsSorted then begin
     Exit;
@@ -8846,6 +8993,23 @@ end;
 // TwbRecord
 //------------------------------------------------------------------------------
 
+{$IFDEF WB_STABLE_LEAF_TESTS}
+procedure wbStableLeafReportCtorFailure(const Stage: string; const Failure: Exception;
+  Address: Pointer);
+begin
+  // Test-only evidence before automatic constructor destruction can replace an
+  // original failure with a refcount assertion. Never alter/reforge refcounts.
+  try
+    Writeln(ErrOutput, 'CORE-CTOR-ORIGINAL stage=', Stage, ' class=', Failure.ClassName,
+      ' message=', Failure.Message, ' exceptionAddress=',
+      IntToHex(NativeUInt(Address), SizeOf(Pointer) * 2));
+    Flush(ErrOutput);
+  except
+    // Auxiliary I/O must not replace the constructor exception we re-raise.
+  end;
+end;
+{$ENDIF}
+
 constructor TwbRecord.Create(const aContainer      : IwbContainer;
                                var aBasePtr        : Pointer;
                                var aEndPtr         : Pointer;
@@ -8853,6 +9017,7 @@ constructor TwbRecord.Create(const aContainer      : IwbContainer;
 var
   Dummy: Integer;
 begin
+  {$IFDEF WB_STABLE_LEAF_TESTS}try{$ENDIF}
   inherited Create(aContainer, aBasePtr, aEndPtr, aPrevMainRecord);
   recSkipped := recSkipped or RecordToSkip.Find(GetSignature, Dummy);
   InformPrevMainRecord(aPrevMainRecord);
@@ -8863,6 +9028,14 @@ begin
       aEndPtr := aBasePtr;
     aBasePtr := dcDataEndPtr;
   end;
+  {$IFDEF WB_STABLE_LEAF_TESTS}
+  except
+    on E: Exception do begin
+      wbStableLeafReportCtorFailure('TwbRecord.Create', E, ExceptAddr);
+      raise;
+    end;
+  end;
+  {$ENDIF}
 end;
 
 class function TwbRecord.CreateForPtr(var aPtr            : Pointer;
@@ -8871,6 +9044,8 @@ class function TwbRecord.CreateForPtr(var aPtr            : Pointer;
                                     const aPrevMainRecord : IwbMainRecord)
                                                           : IwbRecord;
 begin
+  if wbReadMaterializationGuardActive then
+    ReadCheckSpan(aPtr, aEndPtr, TwbSubRecordHeaderStruct.SizeOf, 'malformed_subrecord_header');
   try
     if Assigned(aContainer) and (aContainer.ElementType = etMainRecord) then
       Result := TwbSubRecord.Create(aContainer, aPtr, aEndPtr, aPrevMainRecord)
@@ -10329,6 +10504,8 @@ end;
 
 procedure TwbMainRecord.Init;
 var
+  PreviousReadExecuting: TwbMainRecord;
+  HadReadGuard: Boolean;
   FoundError           : Boolean;
   CurrentPtr           : Pointer;
   CurrentDefPos        : Integer;
@@ -10341,8 +10518,8 @@ var
   LastElementForMember : array of IwbElement;
   GroupRecord          : IwbGroupRecord;
   GroupRecordInternal  : IwbGroupRecordInternal;
-  RequiredRecords      : set of byte;
-  PresentRecords       : set of byte;
+  RequiredRecords      : TwbReadMemberSet;
+  PresentRecords       : TwbReadMemberSet;
   i                    : Integer;
   {$IFDEF DBGSUBREC}
   lSubRecords: TArray<IwbSubRecord>;
@@ -10368,6 +10545,11 @@ var
   {$ENDIF}
 
 begin
+  HadReadGuard := Assigned(ReadInitGuard);
+  PreviousReadExecuting := ReadInitExecutingRecord;
+  if HadReadGuard then ReadInitExecutingRecord := Self;
+  try
+  {$IFDEF WB_READSET_HOST_TESTS}Inc(ReadTestInitCalls);{$ENDIF}
   RequiredRecords := [];
   PresentRecords := [];
 
@@ -10380,6 +10562,8 @@ begin
     Exit;
 
   DecompressIfNeeded;
+  if wbReadMaterializationGuardActive then
+    ReadCheckSpan(dcDataBasePtr, dcDataEndPtr, 0, 'decompression_failed');
 
   FoundError := False;
 
@@ -10428,8 +10612,11 @@ begin
       Element := TwbRecord.CreateForPtr(CurrentPtr, dcDataEndPtr, Self, nil);
       if Supports(Element, IwbSubRecord, CurrentRec) then begin
         var lSignature := CurrentRec.Signature;
-        if wbIgnoreRecords.Find(lSignature, Dummy) or mrDef.ShouldIgnore(lSignature) or SubRecordToSkip.Find(lSignature, Dummy) then
+        if wbIgnoreRecords.Find(lSignature, Dummy) or mrDef.ShouldIgnore(lSignature) or SubRecordToSkip.Find(lSignature, Dummy) then begin
           CurrentRec.Skipped := True;
+          if Assigned(ReadInitGuard) and (ReadInitGuard.Target = Self) then
+            ReadRemember(ReadInitGuard.Ignored, lSignature);
+        end;
         {$IFDEF DBGSUBREC}
         if lSubRecordCount >= Length(lSubRecords) then
           SetLength(lSubRecords, 2 * lSubRecordCount); 
@@ -10471,6 +10658,7 @@ begin
     if mrDef.AllowUnordered then begin
       CurrentDefPos := mrDef.GetMemberIndexFor(Self, CurrentRec.Signature, CurrentRec);
       if CurrentDefPos < 0 then begin
+        if wbReadMaterializationGuardActive then wbRejectReadMaterialization('native_parse_error');
         if wbHasProgressCallback then
           wbProgressCallback('Error: record ' + String(GetSignature) + ' contains unexpected (or out of order) subrecord ' + String(CurrentRec.DisplaySignature) + ' ' + IntToHex(Int64(Cardinal(CurrentRec.Signature)), 8) );
         FoundError := True;
@@ -10480,6 +10668,7 @@ begin
       CurrentDef := mrDef.Members[CurrentDefPos];
     end else begin
       if not mrDef.ContainsMemberFor(Self, CurrentRec.Signature, CurrentRec) then begin
+        if wbReadMaterializationGuardActive then wbRejectReadMaterialization('native_parse_error');
         if wbHasProgressCallback then
           wbProgressCallback('Error: record ' + String(GetSignature) + ' contains unexpected (or out of order) subrecord ' + String(CurrentRec.DisplaySignature) + ' ' + IntToHex(Int64(Cardinal(CurrentRec.Signature)), 8) );
         FoundError := True;
@@ -10494,6 +10683,7 @@ begin
           Continue;
         end;
       end else begin
+        if wbReadMaterializationGuardActive then wbRejectReadMaterialization('native_parse_error');
         if wbHasProgressCallback then
           wbProgressCallback('Error: record ' + String(GetSignature) + ' contains unexpected (or out of order) subrecord ' + String(CurrentRec.DisplaySignature) );
         FoundError := True;
@@ -10527,6 +10717,29 @@ begin
     case CurrentDef.DefType of
       dtSubRecord       : begin
         (CurrentRec as IwbSubRecordInternal).SetDef(CurrentDef as IwbSubRecordDef);
+        if wbReadMaterializationGuardActive and
+          ((CurrentRec.Signature = mrDef.KnownSubRecordSignatures[ksrEditorID])
+          or (CurrentRec.Signature = mrDef.KnownSubRecordSignatures[ksrFullName])
+          or ((CurrentRec.Signature = mrDef.KnownSubRecordSignatures[ksrBaseRecord]) and mrDef.IsReference)
+          or ((CurrentRec.Signature = mrDef.KnownSubRecordSignatures[ksrGridCell]) and not (mrsGridCellChecked in mrStates))) then begin
+          var Reason: string;
+          if ReadInitGuard.IncludeRejectionContext then begin
+            var Context: TwbReadRejectionContext;
+            if not wbQualifyReadMaterializationValueWithContext(CurrentDef, Reason, Context) then begin
+              // Commit only at THIS target's refusal. Successful eager members
+              // must not become explanations for a later unrelated failure.
+              Context.Stage := 'eager-known-member';
+              Context.HasMemberSignature := True;
+              Context.MemberSignature := CurrentRec.Signature;
+              ReadInitGuard.RejectionContext := Context;
+              wbRejectReadMaterialization(Reason);
+            end;
+          end else if not wbQualifyReadMaterializationValue(CurrentDef, Reason) then
+            wbRejectReadMaterialization(Reason);
+          var NativeSub := (CurrentRec as TObject) as TwbSubRecord;
+          var Width := wbReadMaterializationWidth(CurrentDef);
+          if Width >= 0 then ReadCheckSpan(NativeSub.dcDataBasePtr, NativeSub.dcDataEndPtr, Width, 'short_eager_member');
+        end;
         if CurrentRec.Signature = mrDef.KnownSubRecordSignatures[ksrEditorID] then
           mrEditorID := mrDef.GetEditorID(CurrentRec)
         else if CurrentRec.Signature = mrDef.KnownSubRecordSignatures[ksrFullName] then
@@ -10575,6 +10788,7 @@ begin
       Continue;
     end;
 
+    if wbReadMaterializationGuardActive then wbRejectReadMaterialization('native_parse_error');
     if wbHasProgressCallback then
       wbProgressCallback('Error: record ' + String(GetSignature) + ' contains unexpected (or out of order) subrecord ' + String(CurrentRec.Signature) );
     FoundError := True;
@@ -10585,6 +10799,7 @@ begin
 //  if GetSignature = 'DIAL' then
 //    FoundError := True;
 
+  if FoundError and wbReadMaterializationGuardActive then wbRejectReadMaterialization('native_parse_error');
   if FoundError then
     if wbHasProgressCallback then begin
       wbProgressCallback('Errors were found in: ' + GetName);
@@ -10608,6 +10823,11 @@ begin
     end;
   end;
 
+  // Only the explicitly scoped reader target is checked. Legacy initialization
+  // keeps its original AfterLoad -> required Assign order and editor policy.
+  if Assigned(ReadInitGuard) and (ReadInitGuard.Target = Self) then
+    ReadValidatePresent(Self, PresentRecords);
+  {$IFDEF WB_READSET_HOST_TESTS}Inc(ReadTestAfterLoadCalls);{$ENDIF}
   mrDef.AfterLoad(Self);
 
   if not (mrStruct.mrsFlags.IsDeleted or GetIsPartialForm) then begin
@@ -10622,6 +10842,7 @@ begin
           if i in RequiredRecords then begin
             if wbMoreInfoForRequired  then
               wbProgressCallback(' [' + mrFixedFormID.ToString(True) + '] Adding missing record: ' + mrDef.Members[i].GetName);
+            {$IFDEF WB_READSET_HOST_TESTS}Inc(ReadTestRequiredAssignCalls);{$ENDIF}
             Assign(i, nil, False);
           end;
       finally
@@ -10665,7 +10886,10 @@ begin
         end;
     finally
       wbEndInternalEdit;
-    end;
+  end;
+  finally
+    if HadReadGuard then ReadInitExecutingRecord := PreviousReadExecuting;
+  end;
 end;
 
 function TwbMainRecord.FindReferencedBy(const aMainRecord: IwbMainRecord; var Index: Integer): Boolean;
@@ -11656,7 +11880,13 @@ begin
   if not (mrsHasPrecombinedMeshChecked in mrStates) then begin
 
     // we need file for cache checking
+    {$IFDEF WB_READSET_TESTS}
+    // The test compiler rejects property access on this hard-cast expression.
+    // GetFile is the actual IwbElement.GetFile implementation; no layout cast.
+    if GetFile() = nil then
+    {$ELSE}
     if not Assigned(IwbElement(Self)._File) then
+    {$ENDIF}
       Exit;
 
     Include(mrStates, mrsHasPrecombinedMeshChecked);
@@ -11689,7 +11919,11 @@ begin
     if not Assigned(Cell) then
       Exit;
 
+    {$IFDEF WB_READSET_TESTS}
+    s := GetFile.Name;
+    {$ELSE}
     s := IwbElement(Self)._File.Name;
+    {$ENDIF}
     CellFormID := Cell.FormID;
 
     // store cell's precombined index in cache
@@ -12157,6 +12391,8 @@ function TwbMainRecord.GetName: string;
 var
   s : string;
 begin
+  if wbReadMaterializationGuardActive and (ReadInitGuard.Target = Self) then
+    wbRejectReadMaterialization('display_during_read_init_unsupported');
   if mrLGeneration <> wbLocalizationHandler.Generation then
     mrInvalidateNameCache;
 
@@ -15672,6 +15908,9 @@ var
   Element           : IwbElement;
   HasUnusedData     : Boolean;
 begin
+  {$IFDEF WB_READSET_SF1_TESTS}
+  if GetSignature = 'VMAD' then Inc(SF1VMADInitCalls);
+  {$ENDIF}
   inherited;
 
   if GetSkipped then
@@ -16112,8 +16351,12 @@ var
   lDataSize  : Cardinal;
   LastRecord : IwbElement;
   Container  : IwbContainer;
+  ReadLimit: Pointer;
 begin
   if Assigned(dcBasePtr) then begin
+    ReadLimit := dcEndPtr;
+    if wbReadMaterializationGuardActive then
+      ReadCheckSpan(dcBasePtr, ReadLimit, TwbSubRecordHeaderStruct.SizeOf, 'malformed_subrecord_header');
     dcDataBasePtr := PByte(dcBasePtr) + TwbSubRecordHeaderStruct.SizeOf;
 
     lDataSize := srStruct.srsDataSize;
@@ -16125,12 +16368,16 @@ begin
         if Assigned(LastRecord) and (LastRecord.ElementType = etSubRecord) then
           with LastRecord as IwbSubRecord do
             if Signature = 'XXXX' then begin
+              if wbReadMaterializationGuardActive then
+                ReadCheckSpan(DataBasePtr, DataEndPtr, SizeOf(Cardinal), 'malformed_XXXX_payload');
               lDataSize := PCardinal(DataBasePtr)^;
               Container.RemoveElement(Container.ElementCount - 2);
             end;
       end;
     end;
 
+    if wbReadMaterializationGuardActive then
+      ReadCheckSpan(dcDataBasePtr, ReadLimit, lDataSize, 'malformed_subrecord_payload');
     dcDataEndPtr := PByte(dcDataBasePtr) + lDataSize;
     dcEndPtr := dcDataEndPtr;
   end else begin
@@ -18852,6 +19099,7 @@ procedure TwbElement.AfterConstruction;
 label
   Skip;
 begin
+  {$IFDEF WB_STABLE_LEAF_TESTS}try{$ENDIF}
   inherited;
   {$IFDEF WIN64}
   if LockedDec(eExternalRefs) = 0 then
@@ -18868,6 +19116,14 @@ begin
   eContainerRef := nil;
 Skip:
   Include(eStates, esConstructionComplete);
+  {$IFDEF WB_STABLE_LEAF_TESTS}
+  except
+    on E: Exception do begin
+      wbStableLeafReportCtorFailure('TwbElement.AfterConstruction', E, ExceptAddr);
+      raise;
+    end;
+  end;
+  {$ENDIF}
 end;
 
 function TwbElement.Assign(aIndex: Integer; const aElement: IwbElement; aOnlySK: Boolean): IwbElement;
@@ -20375,6 +20631,7 @@ var
   Log: Boolean;
 {$ENDIF}
 begin
+  {$IFDEF WB_STABLE_LEAF_TESTS}Inc(LeafTestSetterCalls);{$ENDIF}
   {$IFDEF USE_CODESITE}
   Log := (laElementSetToDefault in wbLoggingAreas) and wbCodeSiteLoggingEnabled;
   if Log then begin
@@ -20861,6 +21118,8 @@ begin
   inherited;
   if aNeedSorted or wbAlwaysSorted then
     if arcSorted and arcSortInvalid then begin
+      if wbReadMaterializationGuardActive and (Length(cntElements) > 1) then
+        wbRejectReadMaterialization('reached_array_sort_unsupported');
       if Length(cntElements) > 1 then
         wbMergeSortPtr(@cntElements[0], Length(cntElements), CompareSortKeys);
       arcSortInvalid := False;
@@ -21484,6 +21743,7 @@ begin
 
           CurrentDefPos := srcDef.GetMemberIndexFor(Self, CurrentRec.Signature, CurrentRec);
           if CurrentDefPos < 0 then begin
+            if wbReadMaterializationGuardActive then wbRejectReadMaterialization('native_parse_error');
             if wbHasProgressCallback then
               wbProgressCallback('Error: record ' + String(GetSignature) + ' contains unexpected (or out of order) subrecord ' + String(CurrentRec.Signature) + ' ' + IntToHex(Int64(Cardinal(CurrentRec.Signature)), 8) );
             //FoundError := True;
@@ -21502,6 +21762,7 @@ begin
              and
              LastDef.CanHandle(Self, CurrentRec.Signature, CurrentRec)
           then begin
+            if wbReadMaterializationGuardActive then wbRejectReadMaterialization('reached_merge_unsupported');
             if LastElement.MergeMultiple(CurrentRec) then begin
               aContainer.RemoveElement(aPos);
               Continue;
@@ -21517,6 +21778,8 @@ begin
         end;
 
         if Assigned(FoundMembers[CurrentDefPos]) then begin
+          if (dfMergeIfMultiple in CurrentDef.DefFlags) and wbReadMaterializationGuardActive then
+            wbRejectReadMaterialization('reached_merge_unsupported');
           if dfMergeIfMultiple in CurrentDef.DefFlags then
             if FoundMembers[CurrentDefPos].MergeMultiple(CurrentRec) then
               Continue;
@@ -23082,6 +23345,7 @@ end;
 
 function TwbValue.GetResolvedValueDef: IwbValueDef;
 begin
+  {$IFDEF WB_STABLE_LEAF_TESTS}Inc(LeafTestResolveCalls);{$ENDIF}
   Result := inherited;
   if Assigned(Result) and
      Assigned(vResolvedDef) and
@@ -23129,6 +23393,7 @@ function TwbValue.GetValue: string;
 var
   Def: IwbDef;
 begin
+  {$IFDEF WB_STABLE_LEAF_TESTS}Inc(LeafTestDisplayCalls);{$ENDIF}
   if wbReportMode then begin
     Def := GetValueDef;
     if Assigned(Def) then
@@ -23208,6 +23473,7 @@ procedure TwbValue.SetNativeValue(const aValue: Variant);
 var
   OldValue, NewValue: Variant;
 begin
+  {$IFDEF WB_STABLE_LEAF_TESTS}Inc(LeafTestSetterCalls);{$ENDIF}
   if not wbIsInternalEdit then begin
     if not wbEditAllowed then
       raise Exception.Create(GetName + ' can not be edited.');
@@ -23843,6 +24109,7 @@ end;
 
 function TwbDataContainer.GetDataBasePtr: Pointer;
 begin
+  {$IFDEF WB_STABLE_LEAF_TESTS}Inc(LeafTestPointerCalls);{$ENDIF}
   if (dcfStorageInvalid in dcFlags) then
     UpdateStorageFromElements;
   Result := dcDataBasePtr;
@@ -23850,6 +24117,7 @@ end;
 
 function TwbDataContainer.GetDataEndPtr: Pointer;
 begin
+  {$IFDEF WB_STABLE_LEAF_TESTS}Inc(LeafTestPointerCalls);{$ENDIF}
   if (dcfStorageInvalid in dcFlags) then
     UpdateStorageFromElements;
   Result := dcDataEndPtr;
@@ -23915,6 +24183,7 @@ end;
 
 function TwbDataContainer.GetResolvedValueDef: IwbValueDef;
 begin
+  {$IFDEF WB_STABLE_LEAF_TESTS}Inc(LeafTestResolveCalls);{$ENDIF}
   var lValueDef := GetValueDef;
   Exit(Resolve(lValueDef, GetDataBasePtr, dcDataEndPtr, Self));
 {
@@ -24157,6 +24426,7 @@ var
   i                     : Integer;
   DataContainerInternal : IwbDataContainerInternal;
 begin
+  {$IFDEF WB_STABLE_LEAF_TESTS}Inc(LeafTestRebuildCalls);{$ENDIF}
   if not (dcfStorageInvalid in dcFlags) then
     Exit;
 
@@ -24278,11 +24548,20 @@ constructor TwbValueBase.Create(const aContainer  : IwbContainer;
                                 const aNameSuffix : string;
                                       aDontCompare: Boolean);
 begin
+  {$IFDEF WB_STABLE_LEAF_TESTS}try{$ENDIF}
   if aDontCompare then
     Include(dcFlags, dcfDontCompare);
   vbValueDef := aValueDef;
   eNameSuffix := aNameSuffix;
   inherited Create(aContainer, aBasePtr, aEndPtr, nil);
+  {$IFDEF WB_STABLE_LEAF_TESTS}
+  except
+    on E: Exception do begin
+      wbStableLeafReportCtorFailure('TwbValueBase.Create', E, ExceptAddr);
+      raise;
+    end;
+  end;
+  {$ENDIF}
 end;
 
 function TwbValueBase.CanContainFormIDs: Boolean;
@@ -25665,6 +25944,408 @@ function wbMultipleElements(const aElements: IwbElements): IwbMultipleElements;
 begin
   Result := TwbMultipleElements.Create(aElements);
 end;
+
+function TryMaterializeExistingMembers(const aRecord: IwbMainRecord;
+  aMaxColdRecordBytes: Int64; IncludeRejectionContext: Boolean;
+  out aDiagnostic: TwbReadMaterialization): Boolean;
+const
+  InitMask: TwbContainerStates = [csInit, csInitOnce, csInitDone, csSortedBySortOrder];
+  CacheMask: TwbMainRecordStates = [mrsQuickInit, mrsQuickInitDone, mrsGridCellChecked,
+    mrsHasGridCell, mrsBaseRecordChecked, mrsEditorIDFromCache, mrsFullNameFromCache];
+var
+  Rec: TwbMainRecord;
+  Pin: IwbContainerElementRef;
+  KeepAlive: IwbKeepAliveRoot;
+  Guard: TwbReadInitGuard;
+  Previous: PwbReadInitGuard;
+  EntryInit: TwbContainerStates;
+  EntryCaches: TwbMainRecordStates;
+  EntryFlags: TwbDataContainerFlags;
+  Base, Limit, DataBase, DataLimit: Pointer;
+  EditorID, FullName, Name, ShortName, DisplayName: string;
+  BaseID: TwbFormID;
+  Grid: TwbGridCell;
+  LGeneration: Integer;
+  Span: NativeUInt;
+  Declared: Cardinal;
+  Succeeded: Boolean;
+begin
+  aDiagnostic := Default(TwbReadMaterialization); Result := False; Declared := 0;
+  if not Assigned(aRecord) then begin aDiagnostic.Reason := 'missing_record'; Exit; end;
+  try
+    var Obj := aRecord as TObject;
+    if Obj.ClassType <> TwbMainRecord then begin aDiagnostic.Reason := 'foreign_record'; Exit; end;
+    Rec := Obj as TwbMainRecord;
+  except on E: EInvalidCast do begin aDiagnostic.Reason := 'foreign_record'; Exit; end; end;
+  if wbReportMode or (wbGameMode <> gmSF1)
+    or ((Rec.GetSignature <> 'CELL') and (Rec.GetSignature <> 'REFR')) then begin
+    aDiagnostic.Reason := 'unsupported_read_profile'; Exit;
+  end;
+  aDiagnostic.WasCold := [csInit, csInitDone] * Rec.cntStates <> [csInit, csInitDone];
+  if aMaxColdRecordBytes < 1 then begin aDiagnostic.Reason := 'invalid_cold_record_budget'; Exit; end;
+  if not wbQualifyReadMaterializationDef(Rec.mrDef, aDiagnostic.Reason, not aDiagnostic.WasCold) then Exit;
+  if Rec.cntStates * [csInitializing, csReseting] <> [] then begin aDiagnostic.Reason := 'init_in_progress'; Exit; end;
+  if [csInit, csInitDone] * Rec.cntStates = [csInit, csInitDone] then begin
+    aDiagnostic.Reason := 'warm_existing'; Exit(True);
+  end;
+  aDiagnostic.WasCold := True;
+  if Rec.recSkipped or (mrsQuickInit in Rec.mrStates) then begin
+    aDiagnostic.Reason := 'skipped_or_quick_init_unsupported'; Exit;
+  end;
+  if (Length(Rec.cntElements) <> 0) or (Length(Rec.cntElementsMap) <> 0)
+    or (Rec.cntStates * [csInit, csInitDone] <> [])
+    or (Rec.eStates * [esModified, esUnsaved, esDestroying, esResolving] <> [])
+    or (Rec.dcFlags * [dcfStorageInvalid, dcfBasePtrInvalid] <> [])
+    or (Length(Rec.mrDataStorage) <> 0) or (Length(Rec.dcDataStorage) <> 0) then begin
+    aDiagnostic.Reason := 'cold_state_not_retryable'; Exit;
+  end;
+  if not Assigned(Rec.dcBasePtr) or not Assigned(Rec.dcEndPtr)
+    or (NativeUInt(Rec.dcEndPtr) < NativeUInt(Rec.dcBasePtr)) then begin
+    aDiagnostic.Reason := 'malformed_record_span'; Exit;
+  end;
+  Span := NativeUInt(Rec.dcEndPtr) - NativeUInt(Rec.dcBasePtr);
+  if (wbSizeOfMainRecordStruct < SizeOf(TwbMainRecordStruct))
+    or (Span < NativeUInt(wbSizeOfMainRecordStruct)) then begin
+    aDiagnostic.Reason := 'malformed_record_header'; Exit;
+  end;
+  if NativeUInt(Rec.mrStruct.mrsDataSize) <> Span - NativeUInt(wbSizeOfMainRecordStruct) then begin
+    aDiagnostic.Reason := 'malformed_record_size'; Exit;
+  end;
+  aDiagnostic.PlannedColdBytes := Rec.mrStruct.mrsDataSize;
+  if Rec.mrStruct.mrsFlags.IsCompressed then begin
+    if Rec.mrStruct.mrsDataSize < SizeOf(Cardinal) then begin aDiagnostic.Reason := 'malformed_compressed_header'; Exit; end;
+    Move((PByte(Rec.dcBasePtr) + wbSizeOfMainRecordStruct)^, Declared, SizeOf(Declared));
+    // Conservative storage sum: serialized payload + declared uncompressed
+    // bytes. This is checked BEFORE native SetLength, not a heap-peak claim.
+    Inc(aDiagnostic.PlannedColdBytes, Int64(Declared));
+  end;
+  if aDiagnostic.PlannedColdBytes > aMaxColdRecordBytes then begin aDiagnostic.Reason := 'cold_record_budget'; Exit; end;
+  if (Rec.mrStruct.mrsDataSize > Cardinal(High(Integer)))
+    or (Rec.mrStruct.mrsFlags.IsCompressed and (Declared > Cardinal(High(Integer)))) then begin
+    aDiagnostic.Reason := 'cold_native_size_unsupported'; Exit;
+  end;
+  Pin := Rec as IwbContainerElementRef; // pure pin, not DoInit/lookup
+  EntryInit := Rec.cntStates * InitMask; EntryCaches := Rec.mrStates * CacheMask;
+  EntryFlags := Rec.dcFlags;
+  Base := Rec.dcBasePtr; Limit := Rec.dcEndPtr; DataBase := Rec.dcDataBasePtr; DataLimit := Rec.dcDataEndPtr;
+  EditorID := Rec.mrEditorID; FullName := Rec.mrFullName; Name := Rec.mrName;
+  ShortName := Rec.mrShortName; DisplayName := Rec.mrDisplayName;
+  BaseID := Rec.mrBaseRecordID; Grid := Rec.mrGridCell; LGeneration := Rec.mrLGeneration;
+  Guard := Default(TwbReadInitGuard); Guard.Target := Rec;
+  Guard.IncludeRejectionContext := IncludeRejectionContext;
+  Previous := ReadInitGuard; ReadInitGuard := @Guard; Succeeded := False;
+  try
+    try
+      // Do not leave newly parsed children in a caller's keep-alive context.
+      // This owned native root is torn down before any failed-cold reset.
+      KeepAlive := wbCreateKeepAliveRoot;
+      try Rec.DoInit(False); finally KeepAlive := nil; end;
+      Succeeded := csInitDone in Rec.cntStates;
+      if not Succeeded then aDiagnostic.Reason := 'native_init_incomplete';
+    except
+      on E: EReadMaterializationRejected do begin
+        aDiagnostic.Reason := E.Message;
+        // Copy only primitive evidence from the rejecting call, before reset
+        // or restoring a surrounding guard. No exception/SDK reference escapes.
+        aDiagnostic.RejectionContext := Guard.RejectionContext;
+      end;
+      on E: EAccessViolation do raise;
+      on E: EInvalidPointer do raise;
+      on E: Exception do aDiagnostic.Reason := 'native_init_exception:' + E.ClassName;
+    end;
+  finally
+    // Init's managed locals and DoInit's finally have unwound before reset.
+    // Restore only this cold target's init/cache slice, never all mrStates,
+    // global edit permission, unrelated warm containers or external children.
+    ReadInitGuard := Previous;
+    aDiagnostic.MissingSignatures := Copy(Guard.Missing);
+    aDiagnostic.IgnoredSignatures := Copy(Guard.Ignored);
+    if not Succeeded then begin
+      Rec.DoReset(True);
+      Rec.dcBasePtr := Base; Rec.dcEndPtr := Limit;
+      Rec.dcDataBasePtr := DataBase; Rec.dcDataEndPtr := DataLimit; Rec.dcFlags := EntryFlags;
+      Rec.cntStates := (Rec.cntStates - InitMask) + EntryInit;
+      Rec.mrStates := (Rec.mrStates - CacheMask) + EntryCaches;
+      Rec.mrEditorID := EditorID; Rec.mrFullName := FullName; Rec.mrName := Name;
+      Rec.mrShortName := ShortName; Rec.mrDisplayName := DisplayName;
+      Rec.mrBaseRecordID := BaseID; Rec.mrGridCell := Grid; Rec.mrLGeneration := LGeneration;
+    end;
+  end;
+  if Succeeded then aDiagnostic.Reason := 'materialized_existing';
+  Result := Succeeded;
+end;
+
+function wbTryMaterializeExistingMembers(const aRecord: IwbMainRecord;
+  aMaxColdRecordBytes: Int64; out aDiagnostic: TwbReadMaterialization): Boolean;
+begin
+  Result := TryMaterializeExistingMembers(aRecord, aMaxColdRecordBytes, False, aDiagnostic);
+end;
+
+function wbTryMaterializeExistingMembersWithContext(const aRecord: IwbMainRecord;
+  aMaxColdRecordBytes: Int64; out aDiagnostic: TwbReadMaterialization): Boolean;
+begin
+  Result := TryMaterializeExistingMembers(aRecord, aMaxColdRecordBytes, True, aDiagnostic);
+end;
+
+function wbTryGetReadMaterializationData(const aRecord: IwbMainRecord;
+  out aData: IwbElement; out aReason: string): Boolean;
+var
+  Rec: TwbMainRecord;
+  Sub: TwbSubRecord;
+  Width: Integer;
+  OwnedBase, DataBase, DataLimit: NativeUInt;
+begin
+  aData := nil; aReason := 'missing_data'; Result := False;
+  if not Assigned(aRecord) then Exit;
+  var Obj := aRecord as TObject;
+  if Obj.ClassType <> TwbMainRecord then begin aReason := 'foreign_record'; Exit; end;
+  Rec := Obj as TwbMainRecord;
+  if Rec.cntStates * [csInit, csInitDone] <> [csInit, csInitDone] then begin aReason := 'data_not_materialized'; Exit; end;
+  // ElementBySignature asks unrelated compound GetSignature getters, which can
+  // sort/decode their payload. Scan ONLY actual native plain subrecord headers.
+  for var Internal in Rec.cntElements do begin
+    Obj := (Internal as IwbElement) as TObject;
+    if Obj.ClassType <> TwbSubRecord then Continue;
+    Sub := Obj as TwbSubRecord;
+    if Sub.GetSignature <> 'DATA' then Continue;
+    if not wbQualifyReadMaterializationValue(Sub.srDef, aReason) then Exit;
+    // Editing can replace a warm payload while its serialized header remains
+    // stale. Match stable-leaf qualification: owned payload is authoritative,
+    // not a reason to reset the warm record or discard a held edit.
+    if (dcfStorageInvalid in Sub.dcFlags)
+      or ((dcfBasePtrInvalid in Sub.dcFlags) and (Length(Sub.dcDataStorage) = 0)) then begin
+      aReason := 'data_storage_unstable'; Exit;
+    end;
+    Width := wbReadMaterializationWidth(Sub.srDef);
+    if not Assigned(Sub.dcDataBasePtr) or not Assigned(Sub.dcDataEndPtr)
+      or (NativeUInt(Sub.dcDataEndPtr) < NativeUInt(Sub.dcDataBasePtr))
+      or ((Width >= 0) and (NativeUInt(Sub.dcDataEndPtr) - NativeUInt(Sub.dcDataBasePtr) < NativeUInt(Width))) then begin
+      aReason := 'short_data_payload'; Exit;
+    end;
+    if Length(Sub.dcDataStorage) > 0 then begin
+      OwnedBase := NativeUInt(@Sub.dcDataStorage[0]);
+      DataBase := NativeUInt(Sub.dcDataBasePtr); DataLimit := NativeUInt(Sub.dcDataEndPtr);
+      if (DataBase < OwnedBase) or (DataLimit < OwnedBase)
+        or (DataLimit - OwnedBase > NativeUInt(Length(Sub.dcDataStorage))) then begin
+        aReason := 'data_owned_span_invalid'; Exit;
+      end;
+    end;
+    aData := Sub as IwbElement; aReason := ''; Exit(True);
+  end;
+end;
+
+function wbTryCopyStableLeafPayload(const aElement: IwbElement;
+  aMaxPayloadBytes: Integer; out aSnapshot: TwbLeafPayloadSnapshot;
+  out aReason: string): Boolean;
+var
+  Node, Parent, Leaf: TwbDataContainer;
+  SubRecord: TwbSubRecord;
+  NodeRef, ParentRef: IwbElement;
+  ParentContainer: IwbContainer;
+  Def, ParentDef: IwbValueDef;
+  Declarations: TArray<IwbNamedDef>;
+  StructDef: IwbStructDef;
+  FloatDef: IwbFloatDef;
+  Base, Limit, ParentBase, ParentLimit, Size: NativeUInt;
+  Depth: Integer;
+  Obj: TObject;
+
+  function Fail(const Reason: string): Boolean;
+  begin
+    aReason := Reason;
+    Result := False;
+  end;
+
+  procedure Remember(const Declaration: IwbNamedDef);
+  begin
+    SetLength(Declarations, Length(Declarations) + 1);
+    Declarations[High(Declarations)] := Declaration;
+  end;
+
+  function StaticDef(const Declaration: IwbNamedDef): Boolean;
+  begin
+    Result := Assigned(Declaration)
+      and not Supports(Declaration, IwbResolvableDef)
+      and not (dfUnionStaticResolve in Declaration.DefFlags)
+      and not (dfDontSave in Declaration.DefFlags)
+      and (Declaration.DefType in [dtSubRecord, dtStruct, dtFloat, dtString]);
+  end;
+
+  function Stable(const Container: TwbDataContainer): Boolean;
+  begin
+    Result := (esConstructionComplete in Container.eStates)
+      and (csConstructionCompleted in Container.cntStates)
+      and ([esDestroying, esResolving, esOptionalAndMissing] * Container.eStates = [])
+      and ([csInitializing, csReseting] * Container.cntStates = [])
+      and ([dcfDontSave, dcfStorageInvalid] * Container.dcFlags = [])
+      and ((Length(Container.dcDataStorage) > 0)
+        or not (dcfBasePtrInvalid in Container.dcFlags));
+  end;
+
+  function Span(const Container: TwbDataContainer; out B, E: NativeUInt): Boolean;
+  var
+    OwnedBase: NativeUInt;
+  begin
+    B := NativeUInt(Container.dcDataBasePtr);
+    E := NativeUInt(Container.dcDataEndPtr);
+    Result := (B <> 0) and (E <> 0) and (E >= B);
+    if Result and (Length(Container.dcDataStorage) > 0) then begin
+      OwnedBase := NativeUInt(@Container.dcDataStorage[0]);
+      Result := (B >= OwnedBase) and (E >= OwnedBase)
+        and (E - OwnedBase <= NativeUInt(Length(Container.dcDataStorage)));
+    end;
+  end;
+begin
+  aSnapshot := Default(TwbLeafPayloadSnapshot);
+  aReason := '';
+  Result := False;
+  if not Assigned(aElement) then
+    Exit(Fail('missing_element'));
+  // Delphi's interface-to-object conversion checks the implementing object;
+  // ElementID and private layout casts are deliberately not used here.
+  try
+    Obj := aElement as TObject;
+  except
+    on E: EInvalidCast do Exit(Fail('foreign_element'));
+  end;
+  if not ((Obj.ClassType = TwbValue) or (Obj.ClassType = TwbSubRecord)) then
+    Exit(Fail('not_physical_leaf'));
+  Leaf := Obj as TwbDataContainer;
+  if Leaf is TwbValue then begin
+    if TwbValue(Leaf).vIsFlags then
+      Exit(Fail('flag_leaf'));
+    Def := TwbValue(Leaf).vbValueDef;
+    if Assigned(TwbValue(Leaf).vResolvedDef)
+      and (TwbValue(Leaf).vResolvedDef <> Def) then
+      Exit(Fail('retyped_leaf'));
+  end else begin
+    if not Assigned(TwbSubRecord(Leaf).srDef) then
+      Exit(Fail('missing_declaration'));
+    Def := TwbSubRecord(Leaf).srDef.Value;
+  end;
+  if not StaticDef(Def) or not (Def.DefType in [dtFloat, dtString]) then
+    Exit(Fail('unsupported_leaf_definition'));
+  Remember(Def);
+  Node := Leaf;
+  NodeRef := aElement;
+  SubRecord := nil;
+  for Depth := 0 to 63 do begin
+    if not Stable(Node) then
+      Exit(Fail('unstable_storage'));
+    if not Span(Node, Base, Limit) then
+      Exit(Fail('invalid_span'));
+    if Node is TwbSubRecord then begin
+      SubRecord := TwbSubRecord(Node);
+      if not StaticDef(SubRecord.srDef) then
+        Exit(Fail('unsupported_subrecord_declaration'));
+      if SubRecord.srStates * [srsIsArray, srsIsUnion, srsIsFlags] <> [] then
+        Exit(Fail('unsupported_subrecord_state'));
+      if Assigned(SubRecord.srValueDef)
+        and (SubRecord.srValueDef <> SubRecord.srDef.Value) then
+        Exit(Fail('retyped_subrecord'));
+      if Assigned(SubRecord.srResolvedDef)
+        and (SubRecord.srResolvedDef <> SubRecord.srDef.Value) then
+        Exit(Fail('retyped_subrecord'));
+      Remember(SubRecord.srDef);
+      // An owned payload may have a stale serialized header. Borrowed payloads
+      // must instead still be backed by the real native subrecord header span.
+      if Length(Node.dcDataStorage) = 0 then begin
+        ParentBase := NativeUInt(Node.dcBasePtr);
+        ParentLimit := NativeUInt(Node.dcEndPtr);
+        if (ParentBase = 0) or (ParentLimit < ParentBase)
+          or (NativeUInt(TwbSubRecordHeaderStruct.SizeOf) > ParentLimit - ParentBase)
+          or (Base <> ParentBase + NativeUInt(TwbSubRecordHeaderStruct.SizeOf))
+          or (Limit > ParentLimit) then
+          Exit(Fail('invalid_subrecord_backing'));
+      end;
+      Break;
+    end;
+    ParentContainer := IwbContainer(Node.eContainer);
+    if not Assigned(ParentContainer) then
+      Exit(Fail('no_owning_subrecord'));
+    ParentRef := ParentContainer;
+    try
+      Obj := ParentRef as TObject;
+    except
+      on E: EInvalidCast do Exit(Fail('foreign_ancestor'));
+    end;
+    if not ((Obj.ClassType = TwbStruct) or (Obj.ClassType = TwbSubRecord)) then
+      Exit(Fail('unsupported_data_ancestor'));
+    Parent := Obj as TwbDataContainer;
+    if not Stable(Parent) or not (csInitDone in Parent.cntStates) then
+      Exit(Fail('unstable_ancestor'));
+    if Parent is TwbSubRecord then begin
+      if not Assigned(TwbSubRecord(Parent).srDef) then
+        Exit(Fail('missing_declaration'));
+      ParentDef := TwbSubRecord(Parent).srDef.Value;
+    end else
+      ParentDef := TwbStruct(Parent).vbValueDef;
+    if not StaticDef(ParentDef) then
+      Exit(Fail('dynamic_declaration'));
+    // StructDoInit can erase union/resolvable provenance. Reconstruct the
+    // ORIGINAL declaration by original sort order, not the resolved child's Def.
+    if ParentDef <> Def then begin
+      if not Supports(ParentDef, IwbStructDef, StructDef) then
+        Exit(Fail('declaration_mismatch'));
+      if (Node.eSortOrder < 0) or (Node.eSortOrder >= StructDef.MemberCount) then
+        Exit(Fail('declaration_index'));
+      if StructDef.Members[Node.eSortOrder] <> Def then
+        Exit(Fail('declaration_mismatch'));
+    end;
+    if not Span(Parent, ParentBase, ParentLimit)
+      or (Base < ParentBase) or (Limit > ParentLimit) then
+      Exit(Fail('outside_subrecord_payload'));
+    Remember(ParentDef);
+    Def := ParentDef;
+    Node := Parent;
+    NodeRef := ParentRef;
+  end;
+  if not Assigned(SubRecord) then
+    Exit(Fail('ancestor_depth'));
+  Base := NativeUInt(Leaf.dcDataBasePtr);
+  Limit := NativeUInt(Leaf.dcDataEndPtr);
+  Size := Limit - Base;
+  if (aMaxPayloadBytes < 0) or (Size > NativeUInt(aMaxPayloadBytes)) then
+    Exit(Fail('payload_budget:' + UIntToStr(Size)));
+  Def := Declarations[0] as IwbValueDef;
+  if Supports(Def, IwbFloatDef, FloatDef) then
+    case FloatDef.Kind of
+      fkSingle: if Size <> 4 then Exit(Fail('float_width'));
+      fkDouble: if Size <> 8 then Exit(Fail('float_width'));
+    else
+      Exit(Fail('unsupported_float_kind'));
+    end;
+  // Only this bounded copy touches bytes. All qualification above reads existing
+  // fields/static definitions, with no DoInit, Resolve, callbacks or yields.
+  SetLength(aSnapshot.Payload, Size);
+  if Size > 0 then
+    Move(Leaf.dcDataBasePtr^, aSnapshot.Payload[0], Size);
+  aSnapshot.ValueDef := Def;
+  aSnapshot.Declarations := Declarations;
+  Result := True;
+end;
+
+{$IFDEF WB_STABLE_LEAF_TESTS}
+{$I ..\Tests\Automation\wbStableLeafCoreTests.inc}
+{$ENDIF}
+
+{$IFDEF WB_READSET_TESTS}
+{$I ..\Tests\Automation\wbReadSetFixture.inc}
+{$ENDIF}
+
+{$IFDEF WB_READSET_HOST_TESTS}
+{$I ..\Tests\Automation\wbReadSetColdFixture.inc}
+{$ENDIF}
+{$IFDEF WB_READSET_DIAGNOSTIC_INTEGRATION_TESTS}
+{$I ..\Tests\Automation\wbReadSetDiagnosticIntegrationFixture.inc}
+{$ENDIF}
+{$IFDEF WB_READSET_SF1_TESTS}
+{$I ..\Tests\Automation\wbReadSetSF1Fixture.inc}
+{$ENDIF}
+{$IFDEF WB_READSET_REJECTION_CONTEXT_TESTS}
+  {$IFNDEF WB_READSET_HOST_TESTS}{$MESSAGE FATAL 'Rejection fixtures require native cold helpers'}{$ENDIF}
+{$I ..\Tests\Automation\wbReadRejectionNativeTests.inc}
+{$ENDIF}
 
 initialization
   _MastersGeneration := 1;

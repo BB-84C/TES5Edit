@@ -27,10 +27,12 @@ function xeAutomationGetJob(const AJobId: string): TJsonObject;
 function xeAutomationGetJobFindings(const AJobId: string; const AOffset, ALimit: Integer): TJsonObject;
 function xeAutomationCancelJob(const AJobId: string): TJsonObject;
 function xeAutomationDiscardJob(const AJobId: string): TJsonObject;
+function xeAutomationExecutingJobDepth: Integer;
 
 implementation
 
 uses
+  xeHostActivity,
   System.Generics.Collections,
   SysUtils,
   Classes,
@@ -308,6 +310,8 @@ begin
   if AJob.State <> xajsQueued then
     Exit;
 
+  xeEnterExecutingJob;
+  try
   AJob.State := xajsRunning;
   try
     if not xeAutomationGetJobKinds.TryGetValue(AJob.Kind, lRegistration) then
@@ -340,6 +344,14 @@ begin
   end;
 
   xeAutomationFinishActiveJobIfTerminal(AJob);
+  finally
+    xeLeaveExecutingJob;
+  end;
+end;
+
+function xeAutomationExecutingJobDepth: Integer;
+begin
+  Result := xeExecutingJobDepth;
 end;
 
 function xeAutomationStartJob(const AKind: string; const ADryRun, ADryRunSpecified: Boolean; const ATarget, AOptions: TJsonObject): TJsonObject;

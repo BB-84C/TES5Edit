@@ -11,6 +11,12 @@ unit xeAutomationTypes;
 interface
 
 type
+  TxeAutomationLocator = record
+    FileName: string;
+    FormID: string;
+    Path: string;
+  end;
+
   TxeAutomationMode = (
     xamNone,
     xamCli,

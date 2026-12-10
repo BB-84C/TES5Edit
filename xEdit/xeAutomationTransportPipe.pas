@@ -14,6 +14,11 @@ uses
   Windows,
   SysUtils;
 
+const
+  // Feature policy for complete compact UTF8 measurement envelopes. This is
+  // neither a new OS pipe maximum nor a restriction on legacy responses.
+  xeAutomationReadSetEnvelopeMaxBytes = 4194304;
+
 function xeAutomationPipeNameForPid(const aPid: Cardinal): string;
 function xeAutomationPipeHandleIsOpen(const aPipeHandle: THandle): Boolean;
 procedure xeAutomationResetPipeHandle(var aPipeHandle: THandle);

@@ -29,6 +29,7 @@ type
     procedure FormCreate(Sender: TObject);
   protected {private}
     fwRefCount: Integer;
+    fwLifetimeCounted: Boolean;
 
     fwCanceled     : Boolean;
 
@@ -85,12 +86,20 @@ type
     destructor Destroy; override;
   end;
 
+function xeActiveWaitFormCount: Integer;
+
 implementation
 
 {$R *.dfm}
 
 uses
+  xeHostActivity,
   xeMainForm;
+
+function xeActiveWaitFormCount: Integer;
+begin
+  Result := xeWaitLifetimeCount;
+end;
 
 function _CreateWaitForm(const aCaption     : string;
                          const aMessage     : string;
@@ -111,6 +120,10 @@ end;
 
 constructor TfrmWait.Create(const aCaption, aMessage: string; aCanCancel: Boolean; aShowDelay, aUpdateDelay: Integer);
 begin
+  // Cover inherited construction, hidden show-delay, and deferred Release.
+  // A failed constructor invokes Destroy too, so count once per allocation.
+  xeEnterWaitLifetime;
+  fwLifetimeCounted := True;
   inherited Create(nil);
   Caption := aCaption;
 
@@ -133,12 +146,20 @@ begin
 end;
 
 destructor TfrmWait.Destroy;
+var
+  Counted: Boolean;
 begin
+  Counted := fwLifetimeCounted;
+  fwLifetimeCounted := False;
+  try
   while Assigned(fwProgressHead) do begin
     fwProgressHead.prgWait := nil;
     fwProgressHead := fwProgressHead.prgWaitNext;
   end;
   inherited;
+  finally
+    if Counted then xeLeaveWaitLifetime;
+  end;
 end;
 
 procedure TfrmWait.FormCreate(Sender: TObject);

@@ -27,6 +27,7 @@ const
   xeAutomationErrorMutationNotAllowed = 'mutation_not_allowed';
   xeAutomationErrorReadOnlyTarget  = 'read_only_target';
   xeAutomationErrorStateConflict   = 'state_conflict';
+  xeAutomationErrorReadSetMeasurementBudgetExceeded = 'readset_measurement_budget_exceeded';
   xeAutomationErrorSaveFailed      = 'save_failed';
   xeAutomationErrorUnknownJobKind  = 'unknown_job_kind';
   xeAutomationErrorJobNotFound     = 'job_not_found';

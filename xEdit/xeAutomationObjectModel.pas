@@ -14,14 +14,11 @@ uses
   JsonDataObjects,
   Types,
   wbInterface,
+  xeAutomationTypes,
   xeAutomationConflictSnapshot;
 
 type
-  TxeAutomationLocator = record
-    FileName: string;
-    FormID: string;
-    Path: string;
-  end;
+  TxeAutomationLocator = xeAutomationTypes.TxeAutomationLocator;
 
   function xeAutomationReadStringArg(const AArgs: TJsonObject; const AName: string): string;
   function xeAutomationReadBooleanArg(const AArgs: TJsonObject; const AName: string; out AHasValue: Boolean): Boolean;

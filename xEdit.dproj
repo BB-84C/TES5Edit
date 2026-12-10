@@ -1,4 +1,4 @@
-<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+﻿<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
     <PropertyGroup>
         <Base>True</Base>
         <AppType>Application</AppType>
@@ -147,10 +147,16 @@
         <DCCReference Include="xEdit\xeAutomationMutationPolicy.pas"/>
         <DCCReference Include="xEdit\xeAutomationObjectModel.pas"/>
         <DCCReference Include="xEdit\xeAutomationRegistry.pas"/>
+        <DCCReference Include="xEdit\xeAutomationReadSet.pas"/>
+        <DCCReference Include="xEdit\xeAutomationReadSetEncoding.pas"/>
+        <DCCReference Include="xEdit\xeAutomationReadSetMeasurement.pas"/>
         <DCCReference Include="xEdit\xeAutomationServeLoop.pas"/>
         <DCCReference Include="xEdit\xeAutomationSession.pas"/>
         <DCCReference Include="xEdit\xeAutomationTransportPipe.pas"/>
         <DCCReference Include="xEdit\xeAutomationTypes.pas"/>
+        <DCCReference Include="xEdit\xeAutomationValueDetails.pas"/>
+        <DCCReference Include="xEdit\xeAutomationUcrtDouble.pas"/>
+        <DCCReference Include="xEdit\xeAutomationValueDetailsAdapter.pas"/>
         <DCCReference Include="xEdit\xeInit.pas"/>
         <DCCReference Include="Core\wbBetterStringList.pas"/>
         <DCCReference Include="Core\wbBSA.pas"/>

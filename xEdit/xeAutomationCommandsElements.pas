@@ -25,6 +25,7 @@ uses
   xeAutomationErrors,
   xeAutomationMutationPolicy,
   xeAutomationObjectModel,
+  xeAutomationValueDetailsAdapter,
   xeAutomationRegistry;
 
 function xeAutomationCompareFileLoadOrder(AList: TStringList; AIndex1, AIndex2: Integer): Integer;
@@ -350,10 +351,16 @@ var
   lRecord: IwbMainRecord;
   lElement: IwbElement;
   lIncludeParents: Boolean;
+  lIncludeValueDetails: Boolean;
 begin
   lIncludeParents := xeAutomationReadIncludeParentsArg(AArgs);
+  lIncludeValueDetails := xeAutomationReadBooleanArgDefault(AArgs, 'includeValueDetails', False);
   lLocator := xeAutomationParseLocator(AArgs, True, True);
   lElement := xeAutomationRequireElement(lLocator, lRecord);
+  // The opt-in path qualifies/copies BEFORE invoking the legacy summary factory.
+  // Omitted/false retains that factory and its exact old response unchanged.
+  if lIncludeValueDetails then
+    Exit(xeAutomationNewValueDetailsResponse(lRecord, lElement, lLocator, lIncludeParents));
   Result := xeAutomationNewElementResponse(lRecord, lElement);
   if lIncludeParents then
     xeAutomationAppendParentsForElementResponse(Result, lRecord, lElement);

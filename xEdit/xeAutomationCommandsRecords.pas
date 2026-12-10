@@ -27,7 +27,9 @@ uses
   wbImplementation,
   xeAutomationErrors,
   xeAutomationMutationPolicy,
-  xeAutomationRegistry;
+  xeAutomationReadSetMeasurement,
+  xeAutomationRegistry,
+  xeAutomationTypes;
 
 const
   xeAutomationRecordsListLimit = 100;
@@ -740,6 +742,10 @@ function xeAutomationRecordsGet(const AArgs: TJsonObject): TJsonObject;
 var
   lRecord: IwbMainRecord;
 begin
+  // Do not resolve/summarize first: legacy display getters may initialize cold
+  // native data. Measurement is a separate owned-only response, not decoration.
+  if xeReadSetMeasurementRequested(AArgs) then
+    Exit(xeMeasureReadSet(AArgs));
   lRecord := xeAutomationRequireMainRecord(xeAutomationParseLocator(AArgs, True, False));
   Result := xeAutomationNewRecordResponseWithParents(lRecord, xeAutomationReadIncludeParentsArg(AArgs));
 end;
@@ -1237,9 +1243,344 @@ begin
   Result := xeAutomationNewRecordResponseWithParents(lRecord, xeAutomationReadIncludeParentsArg(AArgs));
 end;
 
+function xeAutomationRecordsQueryWorldPersistentGrid(const AArgs: TJsonObject): TJsonObject;
+const
+  MaxLayers = 256;
+  MaxWorldChildren = 4096;
+  MaxCellGroups = 32;
+  MaxRows = 32768;
+  MaxHits = 64;
+  MaxCells = 8;
+type
+  TLayer = record
+    World, Cell: IwbMainRecord;
+    Group: IwbGroupRecord;
+    Count, Scanned: Integer;
+    State: string;
+  end;
+var
+  lMaster, lWorldWinner, lChild, lRecord, lWinner, lBase: IwbMainRecord;
+  lWorldFile: IwbFile;
+  lFormID: TwbFormID;
+  lGroup, lOwner: IwbGroupRecord;
+  lLayers: TArray<TLayer>;
+  lCells: array [0..MaxCells - 1] of TwbGridCell;
+  lPosition: TwbVector;
+  lGrid: TwbGridCell;
+  lCoords, lPair, lHits, lOutputLayers, lValues: TJsonArray;
+  lScope, lRow, lCounts: TJsonObject;
+  lLocator: TxeAutomationLocator;
+  lKey: string;
+  lBudget, lLimit, lCellCount, lTotal, lScanned, lMatched, lUnknown, i, j, k: Integer;
+  lFound, lIncompleteLayers: Boolean;
+  lXBits, lYBits, lCellLabel: Cardinal;
+
+  function Invalid(const AKey, AMessage: string): ExeAutomationError;
+  begin
+    Result := ExeAutomationError.Create(xeAutomationErrorInvalidRequest, AKey + ': ' + AMessage);
+  end;
+
+  function CountArg(const AName: string; AMax, ADefault: Integer): Integer;
+  var
+    N: Int64;
+  begin
+    if not AArgs.Contains(AName) then begin
+      if ADefault > 0 then
+        Exit(ADefault);
+      raise Invalid(AName, 'required');
+    end;
+    if not (AArgs.Types[AName] in [jdtInt, jdtLong]) then
+      raise Invalid(AName, 'expected JSON integer');
+    N := AArgs.L[AName];
+    if (N < 1) or (N > AMax) then
+      raise Invalid(AName, Format('expected 1..%d', [AMax]));
+    Result := Integer(N);
+  end;
+
+  function Axis(const APair: TJsonArray; AIndex: Integer): Integer;
+  var
+    N: Int64;
+  begin
+    if not (APair.Types[AIndex] in [jdtInt, jdtLong]) then
+      raise Invalid('cells', 'expected JSON integer axes');
+    N := APair.L[AIndex];
+    if (N < Low(SmallInt)) or (N > High(SmallInt)) then
+      raise Invalid('cells', 'axis outside signed 16-bit grid');
+    Result := Integer(N);
+  end;
+
+  procedure WriteLocator(const AOut: TJsonObject; const ARecord: IwbMainRecord);
+  begin
+    AOut.S['file'] := ARecord._File.FileName;
+    AOut.S['formId'] := ARecord.LoadOrderFormID.ToString(False);
+    AOut.S['path'] := '';
+  end;
+
+  function ReadAxisBits(const ARecord: IwbMainRecord; const AAxis: string; out AValue: Single;
+    out ABits: Cardinal): Boolean;
+  var
+    E: IwbElement;
+    Snapshot: TwbLeafPayloadSnapshot;
+    Value: TwbStaticLeafValue;
+    Reason: string;
+  begin
+    Result := False;
+    E := ARecord.ElementByPath['DATA\Position\' + AAxis];
+    if not Assigned(E) or not wbTryCopyStableLeafPayload(E, 4, Snapshot, Reason) then
+      Exit;
+    if Length(Snapshot.Payload) <> 4 then
+      Exit;
+    if not wbTryDecodeStaticLeafPayload(E, Snapshot, 0, Value, Reason) or (Value.Kind <> slkFloat32) then
+      Exit;
+    Move(Snapshot.Payload[0], ABits, SizeOf(ABits));
+    if (ABits and $7F800000) = $7F800000 then
+      Exit;
+    Move(ABits, AValue, SizeOf(AValue));
+    // Bound before the native integer conversion. No sign or precision is lost
+    // to display text, including negative-zero and the negative boundary.
+    Result := (AValue >= -134217728.0) and (AValue < 134217728.0);
+  end;
+
+  procedure Exclude(const AReason: string; AUnknown: Boolean = False);
+  begin
+    lCounts.I[AReason] := lCounts.I[AReason] + 1;
+    if AUnknown then
+      Inc(lUnknown);
+  end;
+
+begin
+  if wbGameMode <> gmSSE then
+    raise ExeAutomationError.Create(xeAutomationErrorUnsupportedGameMode, 'World persistent grid requires gmSSE');
+  for i := 0 to Pred(AArgs.Count) do begin
+    lKey := AArgs.Names[i];
+    if (lKey <> 'world') and (lKey <> 'cells') and (lKey <> 'scanBudget') and (lKey <> 'limit') then
+      raise Invalid(lKey, 'unknown argument; continuation is not supported');
+  end;
+  if AArgs.Types['world'] <> jdtObject then
+    raise Invalid('world', 'expected exact file and formId locator');
+  lScope := AArgs.O['world'];
+  if (lScope.Count <> 2) or not lScope.Contains('file') or not lScope.Contains('formId') then
+    raise Invalid('world', 'expected only file and formId');
+  lLocator := xeAutomationParseLocator(lScope, True, False);
+  lBudget := CountArg('scanBudget', MaxRows, 0);
+  lLimit := CountArg('limit', MaxHits, 32);
+  if AArgs.Types['cells'] <> jdtArray then
+    raise Invalid('cells', 'expected grid pairs');
+  lCoords := AArgs.A['cells'];
+  lCellCount := lCoords.Count;
+  if (lCellCount < 1) or (lCellCount > MaxCells) then
+    raise Invalid('cells', 'expected 1..8 unique grid pairs');
+  for i := 0 to Pred(lCellCount) do begin
+    if lCoords.Types[i] <> jdtArray then
+      raise Invalid('cells', 'each cell must be an array');
+    lPair := lCoords.A[i];
+    if lPair.Count <> 2 then
+      raise Invalid('cells', 'expected exactly two axes');
+    lCells[i].x := Axis(lPair, 0);
+    lCells[i].y := Axis(lPair, 1);
+    for j := 0 to Pred(i) do
+      if (lCells[i].x = lCells[j].x) and (lCells[i].y = lCells[j].y) then
+        raise Invalid('cells', 'duplicate cell');
+  end;
+
+  // An exact public locator must not enter the legacy file-local fallback.
+  lWorldFile := xeAutomationRequirePluginFile(lLocator.FileName);
+  lFormID := xeAutomationRequireFormID(lLocator.FormID);
+  lMaster := lWorldFile.ContainedRecordByLoadOrderFormID[lFormID, True];
+  if not Assigned(lMaster) or (lMaster._File <> lWorldFile) or
+     (lMaster.LoadOrderFormID.ToCardinal <> lFormID.ToCardinal) then
+    raise Invalid('world', 'no physical record with this load-order FormID in the named file');
+  if lMaster.Signature <> 'WRLD' then
+    raise Invalid('world', 'locator does not address WRLD');
+  lMaster := lMaster.MasterOrSelf;
+  lWorldWinner := lMaster.WinningOverride;
+  if not Assigned(lWorldWinner) or lWorldWinner.IsDeleted then
+    raise Invalid('world', 'no undeleted winning world');
+  if lMaster.OverrideCount >= MaxLayers then
+    raise Invalid('world', 'override count exceeds layer budget');
+  SetLength(lLayers, lMaster.OverrideCount + 1);
+  lLayers[0].World := lMaster;
+  for i := 1 to High(lLayers) do
+    lLayers[i].World := lMaster.Overrides[i - 1];
+  lTotal := 0;
+  lIncompleteLayers := False;
+  for i := 0 to High(lLayers) do begin
+    lLayers[i].State := 'absent';
+    lGroup := lLayers[i].World.ChildGroup;
+    if not Assigned(lGroup) then
+      Continue;
+    if (lGroup.GroupType <> 1) or (lGroup.ElementCount > MaxWorldChildren) then begin
+      lLayers[i].State := 'unresolved';
+      lIncompleteLayers := True;
+      Continue;
+    end;
+    // Exactly one direct persistent CELL in this physical WRLD copy. Do not
+    // use a winning CELL to resolve another plugin's GRUP or traverse blocks.
+    for j := 0 to Pred(lGroup.ElementCount) do
+      if Supports(lGroup.Elements[j], IwbMainRecord, lChild) and (lChild.Signature = 'CELL') and lChild.IsPersistent then begin
+        if Assigned(lLayers[i].Cell) or (lChild._File <> lLayers[i].World._File) then begin
+          lLayers[i].State := 'unresolved';
+          lIncompleteLayers := True;
+          Break;
+        end;
+        lLayers[i].Cell := lChild;
+      end;
+    if (lLayers[i].State = 'unresolved') or not Assigned(lLayers[i].Cell) then
+      Continue;
+    lGroup := lLayers[i].Cell.ChildGroup;
+    if not Assigned(lGroup) then
+      Continue;
+    if (lGroup.GroupType <> 6) or (lGroup.ElementCount > MaxCellGroups) then begin
+      lLayers[i].State := 'unresolved';
+      lIncompleteLayers := True;
+      Continue;
+    end;
+    // Use the same file-local label as FindChildGroup, but require a unique
+    // direct GRUP 8 before counting any rows from this physical layer.
+    lCellLabel := lLayers[i].Cell.FormID.ToCardinal;
+    for j := 0 to Pred(lGroup.ElementCount) do
+      if Supports(lGroup.Elements[j], IwbGroupRecord, lOwner) and
+         (lOwner.GroupType = 8) and (lOwner.GroupLabel = lCellLabel) then begin
+        if Assigned(lLayers[i].Group) then begin
+          lLayers[i].Group := nil;
+          lLayers[i].State := 'unresolved';
+          lIncompleteLayers := True;
+          Break;
+        end;
+        lLayers[i].Group := lOwner;
+      end;
+    if not Assigned(lLayers[i].Group) then
+      Continue;
+    lLayers[i].State := 'group';
+    lLayers[i].Count := lLayers[i].Group.ElementCount;
+    Inc(lTotal, lLayers[i].Count);
+  end;
+
+  Result := TJsonObject.Create;
+  try
+    WriteLocator(Result.O['world'].O['master'], lMaster);
+    WriteLocator(Result.O['world'].O['winner'], lWorldWinner);
+    lHits := Result.A['hits'];
+    lCounts := Result.O['excludedCounts'];
+    lCounts.I['unsupportedSignature'] := 0;
+    lCounts.I['invalidRow'] := 0;
+    lCounts.I['deletedWinner'] := 0;
+    lCounts.I['nonWinner'] := 0;
+    lCounts.I['winnerOutsideGroup'] := 0;
+    lCounts.I['badPosition'] := 0;
+    lCounts.I['outsideGrid'] := 0;
+    lScanned := 0;
+    lMatched := 0;
+    lUnknown := 0;
+    for i := 0 to High(lLayers) do
+      for j := 0 to Pred(lLayers[i].Count) do begin
+        if lScanned >= lBudget then
+          Break;
+        Inc(lScanned);
+        Inc(lLayers[i].Scanned);
+        if not Supports(lLayers[i].Group.Elements[j], IwbMainRecord, lRecord) or
+           (lRecord._File <> lLayers[i].World._File) then begin
+          Exclude('invalidRow', True);
+          Continue;
+        end;
+        if (lRecord.Signature <> 'REFR') and (lRecord.Signature <> 'ACHR') then begin
+          Exclude('unsupportedSignature');
+          Continue;
+        end;
+        lWinner := lRecord.WinningOverride;
+        if not Assigned(lWinner) then begin
+          Exclude('invalidRow', True);
+          Continue;
+        end;
+        if lWinner.IsDeleted then begin
+          Exclude('deletedWinner');
+          Continue;
+        end;
+        if not lRecord.IsWinningOverride then begin
+          lFound := False;
+          if Supports(lWinner.Container, IwbGroupRecord, lOwner) then
+            for k := 0 to High(lLayers) do
+              if lOwner = lLayers[k].Group then begin
+                lFound := True;
+                Break;
+              end;
+          if lFound then
+            Exclude('nonWinner')
+          else
+            Exclude('winnerOutsideGroup');
+          Continue;
+        end;
+        if not ReadAxisBits(lWinner, 'X', lPosition.x, lXBits) or
+           not ReadAxisBits(lWinner, 'Y', lPosition.y, lYBits) then begin
+          Exclude('badPosition', True);
+          Continue;
+        end;
+        lPosition.z := 0;
+        lGrid := wbPositionToGridCell(lPosition);
+        lFound := False;
+        for k := 0 to Pred(lCellCount) do
+          if (lGrid.x = lCells[k].x) and (lGrid.y = lCells[k].y) then begin
+            lFound := True;
+            Break;
+          end;
+        if not lFound then begin
+          Exclude('outsideGrid');
+          Continue;
+        end;
+        Inc(lMatched);
+        if lHits.Count >= lLimit then
+          Continue;
+        lRow := lHits.AddObject;
+        WriteLocator(lRow.O['locator'], lWinner);
+        WriteLocator(lRow.O['parentCell'], lLayers[i].Cell);
+        lRow.I['groupType'] := 8;
+        lRow.S['signature'] := lWinner.Signature;
+        lRow.B['isWinningOverride'] := True;
+        lRow.B['isDeleted'] := False;
+        if lWinner.CanHaveBaseRecord and Supports(lWinner.BaseRecord, IwbMainRecord, lBase) then
+          WriteLocator(lRow.O['base'], lBase);
+        lValues := lRow.A['grid'];
+        lValues.Add(lGrid.x);
+        lValues.Add(lGrid.y);
+        lValues := lRow.A['positionXY'];
+        lValues.Add(Double(lPosition.x));
+        lValues.Add(Double(lPosition.y));
+        lValues := lRow.A['positionXYBits'];
+        lValues.Add(IntToHex(lXBits, 8));
+        lValues.Add(IntToHex(lYBits, 8));
+      end;
+    lOutputLayers := Result.A['layers'];
+    for i := 0 to High(lLayers) do begin
+      lRow := lOutputLayers.AddObject;
+      WriteLocator(lRow.O['world'], lLayers[i].World);
+      lRow.S['file'] := lLayers[i].World._File.FileName;
+      if Assigned(lLayers[i].Cell) then
+        WriteLocator(lRow.O['parentCell'], lLayers[i].Cell);
+      lRow.S['status'] := lLayers[i].State;
+      lRow.I['totalRows'] := lLayers[i].Count;
+      lRow.I['scannedRows'] := lLayers[i].Scanned;
+    end;
+    Result.I['scanBudget'] := lBudget;
+    Result.I['limit'] := lLimit;
+    Result.I['scannedRows'] := lScanned;
+    Result.I['totalRows'] := lTotal;
+    Result.I['matchedRows'] := lMatched;
+    Result.I['unclassifiedRows'] := lUnknown;
+    Result.B['unresolvedLayers'] := lIncompleteLayers;
+    Result.B['outputTruncated'] := lMatched > lHits.Count;
+    Result.B['coverageIncomplete'] := lIncompleteLayers or (lScanned <> lTotal) or
+      (lUnknown <> 0) or (lMatched > lHits.Count);
+    Result.B['continuationSupported'] := False;
+  except
+    Result.Free;
+    raise;
+  end;
+end;
+
 procedure xeAutomationRegisterRecordsCommands;
 begin
   xeAutomationRegisterCommand('records.list', xeAutomationRecordsList);
+  xeAutomationRegisterCommand('records.query_world_persistent_grid', xeAutomationRecordsQueryWorldPersistentGrid);
   xeAutomationRegisterCommand('records.apply_filter', xeAutomationRecordsApplyFilter);
   xeAutomationRegisterCommand('records.base_record', xeAutomationRecordsBaseRecord);
   xeAutomationRegisterCommand('records.create', xeAutomationRecordsCreate);

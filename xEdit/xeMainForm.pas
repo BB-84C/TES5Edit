@@ -63,6 +63,9 @@ uses
   wbLOD,
   wbHelpers,
   xeAutomationServeLoop,
+  xeAutomationReadSet,
+  xeReadSetHostState,
+  xeReadSetHostAdapter,
   xeAutomationSession,
   xeAutomationTypes,
   xeInit,
@@ -911,6 +914,7 @@ type
     procedure WMUser(var Message: TMessage); message WM_USER;
     procedure WMUser1(var Message: TMessage); message WM_USER + 1;
     procedure WMUserLoaderDone(var Message: TMessage); message WM_USER + 2;
+    function LoaderDoneBody(var Message: TMessage): Boolean;
     procedure WMUser3(var Message: TMessage); message WM_USER + 3;
     procedure WMUser4(var Message: TMessage); message WM_USER + 4;
     procedure WMUser5(var Message: TMessage); message WM_USER + 5;
@@ -920,6 +924,8 @@ type
   private
     NewMessages: TStringList;
     AutomationServeTimer: TTimer;
+    ReadSetHost: IxeReadSetHost;
+    ReadSetAdapter: TxeReadSetHostAdapter; // borrowed from ReadSetHost; no form-retaining closure
     ActiveIndex: TColumnIndex;
     ActiveRecordLock: Integer;
     ActiveRecord: IwbMainRecord;
@@ -942,7 +948,10 @@ type
     RebuildingViewTree: Boolean;
     DelayedExpandView: Boolean;
     procedure AutomationServeTimerHandler(Sender: TObject);
+    function ReadSetState: TxeReadSetHostState;
 
+  public
+    function CreateReadSetHost: IxeReadSetHost;
   public
     FilterPreset: Boolean; // new: flag to skip filter window
     FilterScripted: Boolean; // new: flag to use scripted filtering function
@@ -1131,8 +1140,11 @@ type
     ltMaster: string;
     ltFiles: array of IwbFile;
     ltStates: TwbFileStates;
+    ltReadSetHost: IxeReadSetHost;
+    ltReadSetAdapter: TxeReadSetHostAdapter;
 
     procedure Execute; override;
+    procedure ExecuteLoad;
   public
     constructor Create(var aList: TStringList; aFileStates: TwbFileStates = []); overload;
     constructor Create(aFileName: string; aMaster: string; aLoadOrder: Integer; aFileStates: TwbFileStates = []); overload;
@@ -1301,6 +1313,11 @@ implementation
 
 uses
   JsonDataObjects,
+  xeMessagePump,
+  xeReadSetVclProbe,
+  xeAutomationReadSetMeasurement,
+  xeAutomationJobs,
+  xeWaitForm,
   DDetours,
   {$IFNDEF LiteVersion}
   cxVTEditors,
@@ -1680,30 +1697,52 @@ end;
 
 threadvar
   LastUpdate               : UInt64;
-  ProcessMessagesLockCount : Integer;
 
 function LockProcessMessages: Integer;
 begin
-  Result := ProcessMessagesLockCount;
-  Inc(ProcessMessagesLockCount);
+  Result := xeMessagePump.LockProcessMessages;
 end;
 
 function UnLockProcessMessages: Integer;
 begin
-  Result := ProcessMessagesLockCount;
-  Dec(ProcessMessagesLockCount);
+  Result := xeMessagePump.UnLockProcessMessages;
 end;
 
 procedure DoProcessMessages;
 begin
-  if ProcessMessagesLockCount < 1 then begin
-    LockProcessMessages;
-    try
-      Application.ProcessMessages;
-    finally
-      UnLockProcessMessages;
-    end;
-  end;
+  xeMessagePump.DoProcessMessages;
+end;
+
+function TfrmMain.CreateReadSetHost: IxeReadSetHost;
+begin
+  // Integration seam only: no command registration or eager file enumeration.
+  Result := ReadSetHost;
+end;
+
+function TfrmMain.ReadSetState: TxeReadSetHostState;
+begin
+  Result := Default(TxeReadSetHostState);
+  Result.MainThread := GetCurrentThreadId = MainThreadID;
+  if not Result.MainThread then Exit;
+  Result.Live := not (csDestroying in ComponentState);
+  if not Result.Live then Exit;
+  Result.LoaderDone := wbLoaderDone;
+  Result.LoaderError := wbLoaderError;
+  Result.Terminating := wbForceTerminate or Application.Terminated;
+  {$IFDEF USE_PARALLEL_BUILD_REFS}
+  Result.ParallelRefs := wbBuildingRefsParallel;
+  {$ENDIF}
+  xeReadSetProbeControls(Self, pnlClient, Result);
+  Result.ScriptHeld := xeScriptGuardIsHeld;
+  Result.ExecutingJobDepth := xeAutomationExecutingJobDepth;
+  Result.WaitLifetimeCount := xeActiveWaitFormCount;
+  Result.ModalLevel := Application.ModalLevel;
+  Result.MessageLockDepth := xeProcessMessagesLockDepth;
+  Result.DispatchDepth := xeAutomationServeLoopDispatchDepth;
+  Result.Trees[0] := xeReadSetProbeTree(vstView);
+  Result.Trees[1] := xeReadSetProbeTree(vstSpreadSheetWeapon);
+  Result.Trees[2] := xeReadSetProbeTree(vstSpreadSheetArmor);
+  Result.Trees[3] := xeReadSetProbeTree(vstSpreadSheetAmmo);
 end;
 
 procedure UpdateCaption;
@@ -5386,6 +5425,13 @@ end;
 
 destructor TfrmMain.Destroy;
 begin
+  // External interface holders may outlive the form. Detach before inherited
+  // destroys controls; the adapter retains neither a form nor a TThread object.
+  xeUnbindReadSetMeasurement(Self);
+  if Assigned(ReadSetAdapter) then
+    ReadSetAdapter.Invalidate;
+  ReadSetAdapter := nil;
+  ReadSetHost := nil;
   inherited;
   FreeAndNil(NewMessages);
   FreeAndNil(ScriptHotkeys);
@@ -7033,8 +7079,10 @@ procedure TfrmMain.FormClose(Sender: TObject; var Action: TCloseAction);
 var
   i: Integer;
   lAutomationFlushExit: Boolean;
+  lReadSetPreviouslyEnabled: Boolean;
 
 begin
+  lReadSetPreviouslyEnabled := ReadSetAdapter.DisableForClose;
   lAutomationFlushExit := xeAutomationServeLoopExitRequested;
   Action := caFree;
   FreeAndNil(AutomationServeTimer);
@@ -7078,6 +7126,7 @@ begin
   if not lAutomationFlushExit then begin
     if SaveChanged >= srAbort then begin
       Action := caNone;
+      ReadSetAdapter.CancelClose(lReadSetPreviouslyEnabled);
       Exit;
     end;
   end;
@@ -7202,6 +7251,14 @@ var
   i, j, k, l: Integer;
   Rect: TRect;
 begin
+  // Created disabled; only a fully unwound successful load can enable it.
+  ReadSetAdapter := TxeReadSetHostAdapter.Create(ReadSetState);
+  ReadSetHost := ReadSetAdapter;
+  // Registration captures no form/SDK array; the adapter stays disabled until
+  // successful load completion. Closing invalidates admission via that adapter.
+  xeBindReadSetMeasurement(Self, ReadSetHost,
+    function: TArray<IwbFile>
+    begin Result := xeReadSetProductionFiles; end);
   FocusedColumnOverride := -1;
 
   if wbThemesSupported then try
@@ -21407,6 +21464,21 @@ begin
 end;
 
 procedure TfrmMain.WMUserLoaderDone(var Message: TMessage);
+var
+  Success: Boolean;
+begin
+  Success := False;
+  ReadSetAdapter.EnterCompletion;
+  try
+    // Separate frame ensures ModGroups/NewFile/MasterFile AND anonymous-method
+    // temporaries are finalized before completion depth falls back to zero.
+    Success := LoaderDoneBody(Message);
+  finally
+    ReadSetAdapter.LeaveCompletion(Success and not wbLoaderError and not wbForceTerminate);
+  end;
+end;
+
+function TfrmMain.LoaderDoneBody(var Message: TMessage): Boolean;
 
   procedure SetupTreeView(aTreeView: TVirtualEditTree);
   var
@@ -21432,6 +21504,7 @@ var
   MasterFile: IwbFile;
   WasUnsaved: Boolean;
 begin
+  Result := False;
   try
     wbLoaderDone := True;
     wbStartTime := PDateTime(Message.WParam)^;
@@ -21458,7 +21531,7 @@ begin
         if (wbToolMode in [tmLODgen, tmScript]) then begin
           if not wbForceTerminate then
             tmrGenerator.Enabled := True;
-          Exit;
+          Exit(not wbForceTerminate);
         end;
 
           if wbIsSkyrim then begin
@@ -21517,7 +21590,7 @@ begin
         end;
 
         if wbFirstLoadComplete then
-          Exit;
+          Exit(True);
 
         wbFirstLoadComplete := True;
 
@@ -21719,6 +21792,7 @@ begin
         end;
       end;
     end;
+    Result := True;
   finally
     if wbFirstLoadComplete then begin
       vstNav.PopupMenu := pmuNav;
@@ -21898,6 +21972,11 @@ begin
   ltStates := aFileStates;
   inherited Create(False);
   FreeOnTerminate := True;
+  // Delphi starts this non-suspended thread in AfterConstruction, after this
+  // constructor returns. Duplicate now, before the self-freeing object can run.
+  ltReadSetHost := frmMain.ReadSetHost;
+  ltReadSetAdapter := frmMain.ReadSetAdapter;
+  ltReadSetAdapter.LoaderStarted(Handle);
 end;
 
 constructor TLoaderThread.Create(aFileName: string; aMaster: string; aLoadOrder: Integer; aFileStates: TwbFileStates = []);
@@ -21910,6 +21989,9 @@ begin
   ltStates := aFileStates;
   inherited Create(False);
   FreeOnTerminate := True;
+  ltReadSetHost := frmMain.ReadSetHost;
+  ltReadSetAdapter := frmMain.ReadSetAdapter;
+  ltReadSetAdapter.LoaderStarted(Handle);
 end;
 
 destructor TLoaderThread.Destroy;
@@ -21959,6 +22041,18 @@ begin
 end;
 
 procedure TLoaderThread.Execute;
+begin
+  try
+    ExecuteLoad;
+  except
+    // Preserve native exception propagation and globals. Only the experimental
+    // reader is disqualified on failures outside the old inner handler.
+    ltReadSetAdapter.LoaderFailed;
+    raise;
+  end;
+end;
+
+procedure TLoaderThread.ExecuteLoad;
 var
   bsaCount                    : Integer;
   _File                       : IwbFile;

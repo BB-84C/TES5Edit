@@ -2903,6 +2903,26 @@ const
     'BFCB'
   );
 
+{$IFDEF WB_READSET_SF1_TESTS}
+  // Controlled compiler-resource candidate, not a parser/test relaxation.
+  // The complete implementation region includes nested runtime callbacks.
+  // Those callbacks also compile R-; Core/fixtures keep their own R+/C+.
+  {$IFOPT R-}
+    {$MESSAGE FATAL 'SF1_HARNESS_RANGE_SCOPE: entry requires R+'}
+  {$ENDIF}
+  {$IFOPT C-}
+    {$MESSAGE FATAL 'SF1_HARNESS_RANGE_SCOPE: entry requires C+'}
+  {$ENDIF}
+  {$MESSAGE WARN 'SF1_HARNESS_RANGE_SCOPE: entry R+ C+'}
+  {$R-}
+  {$IFOPT R+}
+    {$MESSAGE FATAL 'SF1_HARNESS_RANGE_SCOPE: inside did not become R-'}
+  {$ENDIF}
+  {$IFOPT C-}
+    {$MESSAGE FATAL 'SF1_HARNESS_RANGE_SCOPE: inside requires C+'}
+  {$ENDIF}
+  {$MESSAGE WARN 'SF1_HARNESS_RANGE_SCOPE: inside DefineSF1 R- C+; nested callbacks included'}
+{$ENDIF}
 procedure DefineSF1;
 const
   lPinnedMasterFile = 'SFBGS00D.esm';
@@ -20702,5 +20722,16 @@ begin
   }
 
 end;
+
+{$IFDEF WB_READSET_SF1_TESTS}
+  {$R+}
+  {$IFOPT R-}
+    {$MESSAGE FATAL 'SF1_HARNESS_RANGE_SCOPE: restoration did not become R+'}
+  {$ENDIF}
+  {$IFOPT C-}
+    {$MESSAGE FATAL 'SF1_HARNESS_RANGE_SCOPE: restoration requires C+'}
+  {$ENDIF}
+  {$MESSAGE WARN 'SF1_HARNESS_RANGE_SCOPE: restored R+ C+'}
+{$ENDIF}
 
 end.
