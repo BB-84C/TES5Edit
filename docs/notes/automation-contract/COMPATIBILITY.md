@@ -394,6 +394,13 @@ BTXT/ATXT layer table with quadrant and LTEX reference, VTXT alpha payloads, opt
 inclusive worldspace cell grid. Requests are bounded by `maxCells` (1..64); responses stay inside
 the 0.28 reply limit. No existing command, field or default changed, so 0.28 clients keep working.
 
+## 0.30 — `cell.references`
+
+Additive: one read-only command that returns every REFR/ACHR of a cell (persistent and temporary
+groups, or an exterior cell addressed by WRLD + grid) with base-object resolution, Data-relative and
+logical model paths, raw DATA transforms, XSCL, disabled/deleted flags and paging. No existing
+command, field or default changed, so 0.29 clients keep working.
+
 ## What stays additive
 
 - New fields under `supports.*` subtrees.

@@ -888,6 +888,84 @@ records return an explicitly empty `parents: []` when requested. If
 - `ordering: "nearest-first"`
 - `relationKey: "parents"`
 
+## `cell.references` — cell-scoped reference enumeration (0.30)
+
+One call returns every object reference that belongs to a cell, which is what the scene renderer
+and the agent tooling used to re-derive with hand-written Pascal scripts (and got wrong on
+`NAME` display strings, `_File` availability and `ChildGroup` walking).
+
+Request:
+
+```json
+{"command":"cell.references","args":{
+  "file":"Skyrim.esm",
+  "formId":"000133C6",
+  "offset":0,
+  "limit":500}}
+```
+
+```json
+{"command":"cell.references","args":{
+  "file":"Fallout4.esm",
+  "formId":"0000003C",
+  "grid":[0,0]}}
+```
+
+- Addressing mode A: `formId` is a CELL. Mode B: `formId` is a WRLD and `grid` is the `[x, y]`
+  exterior cell coordinate; the CELL is resolved through the worldspace block tree.
+- `offset` (default 0) and `limit` (default 500, cap 2000) page over the collected list;
+  `maxRefs` (default 20000, cap 100000) bounds the collection walk itself.
+- Persistent and temporary child groups are both walked, and interior cells whose children hang
+  directly off the cell are covered. The walk never leaves the requested cell, so it cannot drift
+  into the worldspace.
+
+Response `result`:
+
+```json
+{"cell":{"file":"Skyrim.esm","formId":"000133C6","signature":"CELL",
+         "editorId":"RiverwoodSleepingGiantInn","name":"Sleeping Giant Inn","exterior":false},
+ "grid":{"pair":[0,0]},
+ "scannedElements":487,
+ "total":484,"offset":0,"limit":500,"returned":484,"truncated":false,"hasMore":false,
+ "collectionTruncated":false,
+ "references":[{
+   "file":"Skyrim.esm","formId":"0010FEDB","signature":"REFR","editorId":"...",
+   "base":{"file":"Skyrim.esm","formId":"0000003B","signature":"STAT",
+           "editorId":"XMarker","model":"MarkerX.nif","modelLogical":"meshes/markerx.nif"},
+   "position":{"x":-822.347778,"y":683.181152,"z":1362.318848,"present":true},
+   "rotation":{"x":0.0,"y":0.0,"z":0.0,"present":true},
+   "scale":1.0,"initiallyDisabled":false,"deleted":false,
+   "cell":{"file":"Skyrim.esm","formId":"000133C6"}}]}
+```
+
+Load-bearing properties:
+
+1. **`base` comes from `BaseRecord`, not from `NAME`.** The NAME subrecord renders as a display
+   string ("XMarkerHeading [STAT:0000003B]"); the contract exposes the resolved base record's
+   FormID, signature, editor id and model path, plus a `BaseRecordID` fallback when the base is
+   unresolved.
+2. **`model` is Data-relative, `modelLogical` is the VFS path.** MODL is stored as
+   `Architecture\Farmhouse\Interior\FarmIntInnWall01.nif` with author casing; `modelLogical`
+   prefixes `meshes/`, lower-cases it and uses forward slashes so asset resolvers can consume it
+   directly. Both are empty strings when the base has no model.
+3. **Transforms are the raw DATA values.** `position`/`rotation` are the REFR DATA floats exactly
+   as stored (rotation in radians, no conversion to degrees); `present` reports whether the
+   sub-structure existed at all. Denormal residues below 1e-3 are clamped to 0 so the emitted JSON
+   never needs exponent notation (see the note below).
+4. **Flags are separate booleans.** `initiallyDisabled` is the record's Initially Disabled flag and
+   `deleted` its Deleted flag; `XLKR` is emitted as `xlkr` when the game has it (FO4/Starfield).
+5. **Paging is honest.** `total` is the full collected count, `returned` the size of this page,
+   `truncated`/`hasMore` say whether further pages exist, and `collectionTruncated` reports whether
+   the `maxRefs` budget stopped the walk.
+
+Acceptance (2026-12-10): `Skyrim.esm:000133C6` (Sleeping Giant Inn, NG 1.7.104) returns
+**481 REFR + 3 ACHR = 484**, `scannedElements 487`, 461 bases with a model, 64 references with a
+non-default XSCL, 4 initially-disabled. Outer cells are verified through the WRLD+grid mode; FO4
+and Starfield interior cells are verified in the same run.
+
+Failure codes: `invalid_request` (bad args, non-CELL record without grid, non-WRLD with grid,
+inverted paging), `record_not_found` (the addressed record or the grid cell does not resolve).
+
 ## `terrain.land_layers` — batch LAND reads (0.29)
 
 Read-only batch read of landscape records for an inclusive exterior cell grid of a worldspace.
