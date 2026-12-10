@@ -1707,6 +1707,26 @@ Impact on later phases:
 - Callers no longer need a follow-up `elements.copy_child_to` for MHDT; `copyRecordBody:true` is enough for a WRLD override. `Large References`/RNAM still stays out by CK rule.
 - The x64 LiteDebug build is the deployed artifact; serve mode suppresses upstream's "you started the 64bit version" prompt, so x64 is safe for SSE automation but a GUI/manual run on SSE would show it.
 
+## `terrain.land_layers` — FO4 landscape batch read (contract 0.29, 2026-12-10)
+
+Adds one read-only data-plane command that the independent scene renderer needs to blend near
+terrain: given a WRLD locator plus an inclusive exterior cell grid it returns, per cell, the LAND
+record with its DATA flags, the ordered BTXT/ATXT layer table (quadrant, LTEX FormID + editor id,
+engine layer slot) and the VTXT alpha payload per alpha layer, plus the optional VHGT height map.
+
+- New unit `xEdit/xeAutomationCommandsTerrain.pas`, registered in the serve loop; `xEdit.dproj`
+  gained the DCCReference.
+- Alpha payloads are exact 8-byte entries (`u16 position`, 2 unused, `f32 opacity`): `hex` mode by
+  default, `decoded` for numbers, `none` for counts only. `maxCells` (1..64) bounds a request so a
+  batch can never blow past the 0.28 reply guard.
+- Two xEdit behaviours the command has to absorb: LAND layers are a `wbRUnion` array whose entries
+  surface as `Base Layer` / `Alpha Layer` structs (their key member carries BTXT/ATXT), and the
+  daemon runs with simple records, which turns VTXT/VHGT into plain byte arrays instead of nested
+  element trees. Both shapes are handled, so the same call works in either mode.
+- Verified on FO4 stock (`Fallout4.esm` WRLD `0000003C` Commonwealth, grids around 7,7 and -2,-2):
+  21 layers on a typical cell with LTEX editor ids resolved, per-layer alpha counts (e.g. 129,
+  119, 21) and a 1096-byte VHGT payload; `maxCells` over-budget returns `invalid_request`.
+
 ## Daemon robustness: bounded replies, no self-termination (0.28, 2026-12-10)
 
 What this round delivered:

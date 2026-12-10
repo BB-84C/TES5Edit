@@ -133,6 +133,7 @@
         <DCCReference Include="xEdit\xeAutomationCommandsJobs.pas"/>
         <DCCReference Include="xEdit\xeAutomationCommandsPluginAnalysis.pas"/>
         <DCCReference Include="xEdit\xeAutomationCommandsRecords.pas"/>
+    <DCCReference Include="xEdit/xeAutomationCommandsTerrain.pas"/>
         <DCCReference Include="xEdit\xeAutomationCommandsSession.pas"/>
         <DCCReference Include="xEdit\xeAutomationCommandsSessionNavigation.pas"/>
         <DCCReference Include="xEdit\xeAutomationCommandsScripts.pas"/>
