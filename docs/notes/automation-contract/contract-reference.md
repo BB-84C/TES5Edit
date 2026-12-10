@@ -888,6 +888,50 @@ records return an explicitly empty `parents: []` when requested. If
 - `ordering: "nearest-first"`
 - `relationKey: "parents"`
 
+## 0.36 — Starfield light parameters and override diffs
+
+**`cell.references` `includeLightRadius` now covers Starfield.** In TES5/FO4 the radius is the
+reference's own `XRDS` float in world units (report unchanged: `{"present":true,"value":-260.991913,
+"unit":"native BU"}`). Starfield stores its light differently, so the reply carries three more blocks
+when they exist and the unit says what it is:
+
+```json
+"lightRadius": {"present": true, "value": -0.717594, "unit": "native",
+                "unitNote": "Starfield XRDS radius is a signed native float, not a world-unit radius; use lightData/areaLight/baseLight"},
+"lightData":  {"fovOffAxis": 0.0, "luminousScale": 1.6, "endDistanceCap": 0.0,
+               "nearClip": 0.615, "innerFov": 0.0, "shadowOffset": 0.0},
+"areaLight":  {"width": 0.0, "height": 0.0, "radius": 0.0, "isDiffuse": false},
+"baseLight":  {"radius": 5.0, "falloffExponent": 1.0, "fov": 90.0, "nearClip": 0.1,
+               "luminousPower": 5000.0, "radiusFalloffExponent": 4.0}
+```
+
+`lightData`/`areaLight` come from the reference (`XLIG`, `XALD`); `baseLight` is the prototype on the
+`LIGH` base record (`DAT2`). The gate widened from "base is LIGH" to "the reference carries any light
+data", so a Starfield reference with `XLIG` but a non-`LIGH` base is still reported. Measured on
+`Starfield.esm:00000025`: 1355 references, 31 with light data (e.g. `0020FBED` →
+`LGT_ShipInterior_Spot_SS_Red_001_5k`, XRDS `-0.717594`, luminous scale `1.6`, base radius `5.0`,
+luminous power `5000`). **The magnitude of Starfield's `XRDS` is not a radius in world units** — it is a
+small signed float — so `unit` says `native` and the note points at the blocks that are usable; do not
+feed it into a distance calculation.
+
+**`records.diff_against_master {file, formId}`** returns the element-level difference between an
+in-memory override and the record it overrides, so an agent can read back what it actually changed
+instead of diffing element trees itself:
+
+```json
+{"file": "Test.esp", "formId": "00080123"}
+→ {"record": {"file": "Test.esp", "formId": "00080123", "signature": "LIGH"},
+   "master": {"file": "Skyrim.esm", "formId": "0005ED8F"},
+   "isOverride": true, "diffCount": 1, "truncated": false,
+   "diffs": [{"path": "[7]\[1]", "kind": "changed", "old": "5.000000", "new": "100.000000"}]}
+```
+
+`old` is the master's edit value, `new` the override's, both in the same string form
+`elements.set_value` accepts, so an entry can be fed straight back into a fix. `kind` is `changed`,
+`added` or `removed`; `path` is the record-relative element path from the element locator. A record that
+is not an override returns `isOverride: false` with `master` omitted and `diffCount: 0`. `limit`
+(default 400, ceiling 4000) caps the walk; `truncated` reports when it stopped.
+
 ## 0.35 — light radius on references, on-demand reference build
 
 Two additive changes; neither alters an existing reply.

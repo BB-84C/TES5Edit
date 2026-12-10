@@ -1707,6 +1707,20 @@ Impact on later phases:
 - Callers no longer need a follow-up `elements.copy_child_to` for MHDT; `copyRecordBody:true` is enough for a WRLD override. `Large References`/RNAM still stays out by CK rule.
 - The x64 LiteDebug build is the deployed artifact; serve mode suppresses upstream's "you started the 64bit version" prompt, so x64 is safe for SSE automation but a GUI/manual run on SSE would show it.
 
+## Starfield light parameters + override diffs (contract 0.36, 2026-12-10)
+
+Starfield does not store a light the way TES5/FO4 do: the reference carries `XLIG` (FOV, luminous
+scale, end-distance cap, near clip) and `XALD` (area light), the `LIGH` base keeps the prototype in
+`DAT2`, and the reference's `XRDS` is a small signed float whose magnitude is clearly not a world-unit
+radius (a 5000 lm spotlight has base radius 5.0 and XRDS -0.72). `includeLightRadius` now reports all of
+those blocks on Starfield and labels the XRDS unit `native` instead of pretending it is BU; measured on
+`00000025` (1355 refs, 31 light refs). The gate also widened from "base is LIGH" to "the reference
+carries light data", so a light attached to another base is not silently skipped.
+
+`records.diff_against_master` answers the other half of agent editing: after changing a record in
+memory, the daemon itself says what changed (`path`/`kind`/`old`/`new`), with values in the same string
+form `elements.set_value` takes, so an entry can be fed straight back into a fix.
+
 ## Light radius on refs + on-demand reference build (contract 0.35, 2026-12-10)
 
 Two follow-ups from the field. `cell.references` now takes `includeLightRadius` and, for `LIGH` base
