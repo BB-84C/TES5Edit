@@ -176,6 +176,71 @@ begin
     Result := xeCellSafePathValue(ABase, 'Model\MOD2');
 end;
 
+function xeCellStructChild(const AElement: IwbElement; const AIndex: Integer): IwbElement;
+var
+  lContainer: IwbContainer;
+begin
+  Result := nil;
+  if not Assigned(AElement) then
+    Exit;
+  if not Supports(AElement, IwbContainer, lContainer) then
+    Exit;
+  if (AIndex < 0) or (AIndex >= lContainer.ElementCount) then
+    Exit;
+  Result := lContainer.Elements[AIndex];
+end;
+
+function xeCellStructFloat(const AElement: IwbElement; const AIndex: Integer): Double;
+var
+  lChild: IwbElement;
+begin
+  Result := 0.0;
+  lChild := xeCellStructChild(AElement, AIndex);
+  if Assigned(lChild) then
+    Result := xeCellSafeFloat(xeCellElementFloat(lChild));
+end;
+
+// Starfield keeps the real light parameters on the reference: XLIG (FOV, luminous scale, caps) and
+// XALD (area light). The LIGH base record keeps the prototype values in DAT2. Report all of them
+// beside the XRDS float so a consumer does not have to walk elements for each light.
+procedure xeCellWriteStarfieldLight(const ARefs: IwbMainRecord; const ABase: IwbMainRecord;
+  const ATarget: TJsonObject);
+var
+  lXlig, lXald, lDat2: IwbElement;
+  lLight: TJsonObject;
+begin
+  lXlig := xeCellChildByPath(ARefs, 'XLIG');
+  lXald := xeCellChildByPath(ARefs, 'XALD');
+  if Assigned(lXlig) then begin
+    lLight := ATarget.O['lightData'];
+    lLight.F['fovOffAxis'] := xeCellStructFloat(lXlig, 0);
+    lLight.F['luminousScale'] := xeCellStructFloat(lXlig, 1);
+    lLight.F['endDistanceCap'] := xeCellStructFloat(lXlig, 2);
+    lLight.F['nearClip'] := xeCellStructFloat(lXlig, 3);
+    lLight.F['innerFov'] := xeCellStructFloat(lXlig, 4);
+    lLight.F['shadowOffset'] := xeCellStructFloat(lXlig, 5);
+  end;
+  if Assigned(lXald) then begin
+    lLight := ATarget.O['areaLight'];
+    lLight.F['width'] := xeCellStructFloat(lXald, 0);
+    lLight.F['height'] := xeCellStructFloat(lXald, 1);
+    lLight.F['radius'] := xeCellStructFloat(lXald, 2);
+    lLight.B['isDiffuse'] := xeCellStructFloat(lXald, 4) <> 0.0;
+  end;
+  if Assigned(ABase) and (ABase.Signature = 'LIGH') then begin
+    lDat2 := xeCellChildByPath(ABase, 'DAT2');
+    if Assigned(lDat2) then begin
+      lLight := ATarget.O['baseLight'];
+      lLight.F['radius'] := xeCellStructFloat(lDat2, 1);
+      lLight.F['falloffExponent'] := xeCellStructFloat(lDat2, 5);
+      lLight.F['fov'] := xeCellStructFloat(lDat2, 6);
+      lLight.F['nearClip'] := xeCellStructFloat(lDat2, 7);
+      lLight.F['luminousPower'] := xeCellStructFloat(lDat2, 12);
+      lLight.F['radiusFalloffExponent'] := xeCellStructFloat(lDat2, 16);
+    end;
+  end;
+end;
+
 procedure xeCellWriteVector(const ATarget: TJsonObject; const ARecord: IwbMainRecord;
   const APrefix: string);
 var
@@ -309,6 +374,7 @@ var
   lScale: Double;
   lIncludeLightRadius: Boolean;
   lXrds: IwbElement;
+  lIsLightBase: Boolean;
 begin
   xeCellRejectUnknownArgs(AArgs,
     ['file', 'formId', 'grid', 'offset', 'limit', 'maxRefs', 'includeLightRadius']);
@@ -504,14 +570,29 @@ begin
         lScale := xeCellElementFloat(xeCellChildByPath(lRefs[i], 'XSCL'));
       lRefObject.F['scale'] := xeCellSafeFloat(lScale);
 
-      if lIncludeLightRadius and Assigned(lBase) and (lBase.Signature = 'LIGH') then begin
+      if lIncludeLightRadius then begin
         lXrds := xeCellChildByPath(lRefs[i], 'XRDS');
-        lRefObject.O['lightRadius'].B['present'] := Assigned(lXrds);
-        if Assigned(lXrds) then
-          lRefObject.O['lightRadius'].F['value'] := xeCellSafeFloat(xeCellElementFloat(lXrds))
-        else
-          lRefObject.O['lightRadius'].F['value'] := 0.0;
-        lRefObject.O['lightRadius'].S['unit'] := 'native BU';
+        lIsLightBase := Assigned(lBase) and (lBase.Signature = 'LIGH');
+        // Any reference that carries a light radius or Starfield light structs is reported, not just
+        // LIGH bases: Starfield attaches XLIG/XALD to the reference and keeps the LIGH base as a
+        // prototype, so gating on the base signature would hide exactly the values the renderer needs.
+        if lIsLightBase or Assigned(lXrds) or Assigned(xeCellChildByPath(lRefs[i], 'XLIG'))
+           or Assigned(xeCellChildByPath(lRefs[i], 'XALD')) then begin
+          lRefObject.O['lightRadius'].B['present'] := Assigned(lXrds);
+          if Assigned(lXrds) then
+            lRefObject.O['lightRadius'].F['value'] := xeCellSafeFloat(xeCellElementFloat(lXrds))
+          else
+            lRefObject.O['lightRadius'].F['value'] := 0.0;
+          if wbGameMode = gmSF1 then begin
+            // Starfield's XRDS is a small signed float, not a BU radius: label it so a consumer never
+            // feeds it to a distance calculation as metres.
+            lRefObject.O['lightRadius'].S['unit'] := 'native';
+            lRefObject.O['lightRadius'].S['unitNote'] :=
+              'Starfield XRDS radius is a signed native float, not a world-unit radius; use lightData/areaLight/baseLight';
+            xeCellWriteStarfieldLight(lRefs[i], lBase, lRefObject);
+          end else
+            lRefObject.O['lightRadius'].S['unit'] := 'native BU';
+        end;
       end;
 
       lRefObject.B['initiallyDisabled'] := lRefs[i].IsInitiallyDisabled;

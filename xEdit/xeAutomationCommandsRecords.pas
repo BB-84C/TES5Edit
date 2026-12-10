@@ -799,6 +799,120 @@ begin
   );
 end;
 
+procedure xeAutomationRecordsAddDiff(const ADiffs: TJsonArray; const APath, AKind: string;
+  const AOldValue, ANewValue: string);
+var
+  lEntry: TJsonObject;
+begin
+  lEntry := ADiffs.AddObject;
+  lEntry.S['path'] := APath;
+  lEntry.S['kind'] := AKind;
+  lEntry.S['old'] := AOldValue;
+  lEntry.S['new'] := ANewValue;
+end;
+
+// Walk the override and its master side by side. Containers are paired by child index (an override
+// cannot reorder a record's own elements) and leaves are compared by their edit value, which is the
+// same string elements.set_value accepts, so a caller can feed an entry straight back into a fix.
+procedure xeAutomationRecordsDiffElements(const AOld, ANew: IwbElement;
+  const ADiffs: TJsonArray; var ACount: Integer; const ALimit: Integer);
+var
+  lOldContainer, lNewContainer: IwbContainer;
+  lOldChild, lNewChild: IwbElement;
+  lPath, lName: string;
+  i, lCount: Integer;
+begin
+  if ACount >= ALimit then
+    Exit;
+  if not Assigned(AOld) and not Assigned(ANew) then
+    Exit;
+  if not Assigned(AOld) then begin
+    lPath := xeAutomationElementLocatorPath(ANew);
+    xeAutomationRecordsAddDiff(ADiffs, lPath, 'added', '', ANew.EditValue);
+    Inc(ACount);
+    Exit;
+  end;
+  if not Assigned(ANew) then begin
+    lPath := xeAutomationElementLocatorPath(AOld);
+    xeAutomationRecordsAddDiff(ADiffs, lPath, 'removed', AOld.EditValue, '');
+    Inc(ACount);
+    Exit;
+  end;
+
+  if Supports(AOld, IwbContainer, lOldContainer) and Supports(ANew, IwbContainer, lNewContainer)
+     and (lOldContainer.ElementCount > 0) then begin
+    lCount := lOldContainer.ElementCount;
+    if lNewContainer.ElementCount > lCount then
+      lCount := lNewContainer.ElementCount;
+    for i := 0 to Pred(lCount) do begin
+      if ACount >= ALimit then
+        Exit;
+      lOldChild := nil;
+      lNewChild := nil;
+      if i < lOldContainer.ElementCount then
+        lOldChild := lOldContainer.Elements[i];
+      if i < lNewContainer.ElementCount then
+        lNewChild := lNewContainer.Elements[i];
+      // The record header carries file bookkeeping (flags, form version, next object id), not data a
+      // caller edited, and it always differs across a copy; keep it out of the answer.
+      if Assigned(lNewChild) and SameText(lNewChild.Name, 'Record Header') then
+        Continue;
+      if Assigned(lOldChild) and SameText(lOldChild.Name, 'Record Header') then
+        Continue;
+      xeAutomationRecordsDiffElements(lOldChild, lNewChild, ADiffs, ACount, ALimit);
+    end;
+    Exit;
+  end;
+
+  if AOld.EditValue = ANew.EditValue then
+    Exit;
+  lPath := xeAutomationElementLocatorPath(ANew);
+  lName := ANew.Name;
+  if Trim(lPath) = '' then
+    lPath := lName;
+  xeAutomationRecordsAddDiff(ADiffs, lPath, 'changed', AOld.EditValue, ANew.EditValue);
+  Inc(ACount);
+end;
+
+function xeAutomationRecordsDiffAgainstMaster(const AArgs: TJsonObject): TJsonObject;
+var
+  lRecord, lMaster: IwbMainRecord;
+  lDiffs: TJsonArray;
+  lEntry: TJsonObject;
+  lLimit, lCount: Integer;
+begin
+  // Answers "what did I actually change" for an in-memory override without the caller walking every
+  // element twice. old is the master's edit value, new is the override's, both in the string form
+  // elements.set_value accepts.
+  lLimit := xeAutomationReadSearchLimit(AArgs, 'limit', 400);
+  if lLimit < 1 then
+    lLimit := 1;
+  if lLimit > 4000 then
+    lLimit := 4000;
+
+  lRecord := xeAutomationRequireRootRecord(AArgs);
+  Result := TJsonObject.Create;
+  lEntry := Result.O['record'];
+  lEntry.S['file'] := lRecord._File.FileName;
+  lEntry.S['formId'] := lRecord.LoadOrderFormID.ToString(False);
+  lEntry.S['signature'] := lRecord.Signature;
+  if Trim(lRecord.EditorID) <> '' then
+    lEntry.S['editorId'] := lRecord.EditorID;
+
+  lMaster := lRecord.Master;
+  lDiffs := Result.A['diffs'];
+  lCount := 0;
+  if Assigned(lMaster) then begin
+    lEntry := Result.O['master'];
+    lEntry.S['file'] := lMaster._File.FileName;
+    lEntry.S['formId'] := lMaster.LoadOrderFormID.ToString(False);
+    xeAutomationRecordsDiffElements(lMaster, lRecord, lDiffs, lCount, lLimit);
+  end;
+  Result.I['diffCount'] := lCount;
+  Result.B['truncated'] := lCount >= lLimit;
+  Result.B['isOverride'] := Assigned(lMaster);
+end;
+
 function xeAutomationRecordsConflictStatus(const AArgs: TJsonObject): TJsonObject;
 var
   lRecord: IwbMainRecord;
@@ -1756,6 +1870,7 @@ begin
   xeAutomationRegisterCommand('records.conflict_status', xeAutomationRecordsConflictStatus);
   xeAutomationRegisterCommand('records.references', xeAutomationRecordsReferences);
   xeAutomationRegisterCommand('records.referenced_by', xeAutomationRecordsReferencedBy);
+  xeAutomationRegisterCommand('records.diff_against_master', xeAutomationRecordsDiffAgainstMaster);
   xeAutomationRegisterCommand('records.find_by_form_id', xeAutomationRecordsFindByFormID);
   xeAutomationRegisterCommand('records.find_by_editor_id', xeAutomationRecordsFindByEditorID);
   xeAutomationRegisterCommand('records.get', xeAutomationRecordsGet);

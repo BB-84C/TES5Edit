@@ -441,6 +441,12 @@ Both additive: `cell.references` accepts `includeLightRadius` and then adds `lig
 rows only (byte-identical reply without it), and `system.build_references` lets a lazy session build the
 reverse-reference table in place instead of restarting (blocking for the duration, idempotent).
 
+## 0.36 — Starfield light blocks + override diffs
+
+`includeLightRadius` now also reports Starfield's `lightData`/`areaLight`/`baseLight` and labels the
+XRDS unit as `native` (it is not a world-unit radius there); TES5/FO4 replies are unchanged. New
+`records.diff_against_master` returns the element-level diff between an override and its master.
+
 ## What stays additive
 
 - New fields under `supports.*` subtrees.
