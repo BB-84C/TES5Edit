@@ -298,6 +298,7 @@ var
   lRefs: TxeCellRefList;
   lCells: TxeCellList;
   lPerCellCounts: array of Integer;
+  lRefCellIndex: array of Integer;
   lCellIndex, lCellStart: Integer;
   lRefsArray: TJsonArray;
   lRefObject, lBaseObject, lCellObject: TJsonObject;
@@ -383,6 +384,7 @@ begin
 
   SetLength(lRefs, 0);
   SetLength(lPerCellCounts, Length(lCells));
+  SetLength(lRefCellIndex, lMaxRefs);
   lScanned := 0;
   lTruncated := False;
   for lCellIndex := 0 to Pred(Length(lCells)) do begin
@@ -391,6 +393,8 @@ begin
     if Assigned(lGroup) then
       xeCellCollectGroup(lGroup, 0, lMaxRefs, lRefs, lScanned, lTruncated);
     lPerCellCounts[lCellIndex] := Length(lRefs) - lCellStart;
+    for i := lCellStart to Pred(Length(lRefs)) do
+      lRefCellIndex[i] := lCellIndex;
     if lTruncated then
       Break;
   end;
@@ -489,8 +493,9 @@ begin
       if lXlkr <> '' then
         lRefObject.S['xlkr'] := lXlkr;
 
-      lRefObject.O['cell'].S['file'] := lCell._File.FileName;
-      lRefObject.O['cell'].S['formId'] := lCell.LoadOrderFormID.ToString(False);
+      lRefObject.O['cell'].S['file'] := lCells[lRefCellIndex[i]]._File.FileName;
+      lRefObject.O['cell'].S['formId'] :=
+        lCells[lRefCellIndex[i]].LoadOrderFormID.ToString(False);
     end;
 
     Result.I['returned'] := lRefsArray.Count;

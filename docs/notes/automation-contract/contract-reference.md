@@ -911,7 +911,8 @@ cell contributes, the reply carries the breakdown:
 ```
 
 `cell` is the first contributor in worldspace order (on Eleos `[0,0]` that is `001711F2`, the smaller
-of the two), `grid.cells` lists every contributor in that same order with its own count, and
+of the two), every entry in `references[]` carries its own owning cell in `references[].cell`, and
+`grid.cells` lists every contributor in that same order with its own count, and
 `offset`/`limit` page across the merged list — `offset 3390, limit 60` on Eleos `[0,0]` returns the
 last 59 references and `hasMore: false`. When only one CELL matches, `grid` keeps the 0.30 shape
 (`pair` only) and no `cells`/`cellCount` is emitted.
