@@ -245,6 +245,19 @@ begin
   else if SameText(AName, 'Light Fade End') then Result := 'lightFadeEnd'
   else if SameText(AName, 'Specular') then Result := 'specular'
   else if SameText(AName, 'Fresnel Power') then Result := 'fresnelPower'
+  // FO4 adds a height-fog family on top of the TES5 block; they are separate records fields, not
+  // derived values, so a FO4 interior needs them to reproduce the cell's atmosphere.
+  else if SameText(AName, 'Near Height Mid') then Result := 'nearHeightMid'
+  else if SameText(AName, 'Near Height Range') then Result := 'nearHeightRange'
+  else if SameText(AName, 'Far Height Mid') then Result := 'farHeightMid'
+  else if SameText(AName, 'Far Height Range') then Result := 'farHeightRange'
+  else if SameText(AName, 'Fog Color High Near') then Result := 'fogColorHighNear'
+  else if SameText(AName, 'Fog Color High Far') then Result := 'fogColorHighFar'
+  else if SameText(AName, 'High Density Scale') then Result := 'highDensityScale'
+  else if SameText(AName, 'Fog Near Scale') then Result := 'fogNearScale'
+  else if SameText(AName, 'Fog Far Scale') then Result := 'fogFarScale'
+  else if SameText(AName, 'Fog High Near Scale') then Result := 'fogHighNearScale'
+  else if SameText(AName, 'Fog High Far Scale') then Result := 'fogHighFarScale'
   else if SameText(AName, 'Start') then Result := 'lightFadeBegin'
   else if SameText(AName, 'End') then Result := 'lightFadeEnd'
   else if ALightMode and SameText(AName, 'Time') then Result := 'fadeTime'
@@ -261,7 +274,16 @@ begin
   else if ALightMode and SameText(AName, 'Intensity Amplitude') then Result := 'intensityAmplitude'
   else if ALightMode and SameText(AName, 'Movement Amplitude') then Result := 'movementAmplitude'
   else if ALightMode and SameText(AName, 'Value') then Result := 'value'
-  else if ALightMode and SameText(AName, 'Weight') then Result := 'weight';
+  else if ALightMode and SameText(AName, 'Weight') then Result := 'weight'
+  // FO4 keeps a few scalar shader inputs that TES5 does not have; carry them so a FO4 light list is
+  // complete without a second read.
+  else if ALightMode and SameText(AName, 'Constant') then Result := 'constant'
+  else if ALightMode and SameText(AName, 'Scalar') then Result := 'scalar'
+  else if ALightMode and SameText(AName, 'Exponent') then Result := 'exponent'
+  else if ALightMode and SameText(AName, 'God Rays - Near Clip') then Result := 'godRaysNearClip'
+  else if ALightMode and SameText(AName, 'Fade value') then Result := 'fadeValue'
+  else if ALightMode and SameText(AName, 'Fade Value') then Result := 'fadeValue'
+  else if ALightMode and SameText(AName, 'Intensity') then Result := 'fadeValue';
 end;
 
 function xeCellColorBound(const AElement: IwbElement): Boolean;
@@ -339,6 +361,24 @@ begin
     end else
       ATarget.F[lKey] := xeCellRound6(xeCellElementFloat(lChild));
   end;
+end;
+
+function xeCellRecordChildByLeafName(const ARecord: IwbMainRecord; const AName: string): IwbElement;
+var
+  lContainer: IwbContainer;
+  i: Integer;
+begin
+  Result := nil;
+  if not Assigned(ARecord) then
+    Exit;
+  if not Supports(ARecord, IwbContainer, lContainer) then
+    Exit;
+  for i := 0 to Pred(lContainer.ElementCount) do
+    // Record-level children are labelled "<SIGNATURE> - <name>" ("FNAM - Fade value"), so match on the
+    // contained text rather than the whole label.
+    if Assigned(lContainer.Elements[i]) and
+       (Pos(UpperCase(AName), UpperCase(lContainer.Elements[i].Name)) > 0) then
+      Exit(lContainer.Elements[i]);
 end;
 
 function xeCellResolveFormElement(const AElement: IwbElement): IwbMainRecord;
@@ -643,7 +683,7 @@ var
   lFormID, lSignature, lBaseFormID, lXlkr, lCellName: string;
   lScale: Double;
   lIncludeLightRadius: Boolean;
-  lXrds: IwbElement;
+  lXrds, lFadeElement: IwbElement;
   lIsLightBase: Boolean;
 begin
   xeCellRejectUnknownArgs(AArgs,
@@ -866,9 +906,19 @@ begin
             lRefObject.O['lightRadius'].S['unit'] := 'native BU';
             // TES5/FO4: the colour, flags and flicker live on the LIGH base record, so report them here
             // instead of making a light list walk each light's children one by one.
-            if lIsLightBase then
+            if lIsLightBase then begin
               xeCellWriteLightStruct(xeCellChildByPath(lBase, 'DATA'),
                 lRefObject.O['baseLight'], True);
+              // FNAM ("Fade value" on FO4, "Fade Value"/"Intensity" on TES5) is a sibling subrecord of
+              // DATA and is addressed by its display name, so it is not reached by the struct walk
+              // above. Report it as fadeValue beside the DATA time field.
+              lFadeElement := xeCellRecordChildByLeafName(lBase, 'FNAM');
+              if not Assigned(lFadeElement) then
+                lFadeElement := xeCellRecordChildByLeafName(lBase, 'Fade');
+              if Assigned(lFadeElement) then
+                lRefObject.O['baseLight'].F['fadeValue'] :=
+                  xeCellRound6(xeCellElementFloat(lFadeElement));
+            end;
           end;
         end;
       end;

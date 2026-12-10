@@ -888,6 +888,29 @@ records return an explicitly empty `parents: []` when requested. If
 - `ordering: "nearest-first"`
 - `relationKey: "parents"`
 
+## 0.38 — FO4 coverage for the one-call light list
+
+FO4's light and cell-lighting records are a superset of TES5's, not a different shape: `LIGH\DATA` has
+the same `Time/Radius/Color/Flags/Falloff/FOV/Near Clip/Flicker Effect/Value/Weight` sequence (without
+the inverse-square union), `CELL\XCLL` and `LGTM\DATA` carry the same first fourteen fields and the same
+`Inherits` flag word, and `LTMP` → `LGTM` resolves the same way. Three things were missing and are now
+reported:
+
+- `baseLight.fadeValue` from the `FNAM` subrecord ("Fade value" on FO4, "Fade Value"/"Intensity" on
+  TES5), which is a sibling of `DATA` and is not reached by the struct walk.
+- FO4-only light scalars: `constant`, `scalar`, `exponent`, `godRaysNearClip`.
+- FO4-only cell-lighting fields: `nearHeightMid`, `nearHeightRange`, `farHeightMid`, `farHeightRange`,
+  `fogColorHighNear`, `fogColorHighFar`, `highDensityScale`, `fogNearScale`, `fogFarScale`,
+  `fogHighNearScale`, `fogHighFarScale` (FO4's height-fog family, part of the cell's atmosphere).
+
+Acceptance on `Fallout4.esm:00001E44` (`DmndEarlsHouse01`, "Earl Sterling's House"), one
+`cell.references {includeLightRadius:true}` call in 0.31 s: 317 references, 14 lights, every light
+carrying `lightRadius` (XRDS) and `baseLight` with `fadeValue`; `cellLighting.local` and
+`cellLighting.template` (`000C5858 DiamondInteriorTemplate`) with both the TES5-shape fields and the
+height-fog family; `inheritsMask 0`, so `effective` equals `local` for this cell. The inheritance branch
+itself is implemented from the `Inherits` flag definition but no observed acceptance cell uses it yet —
+`inheritsMask` is emitted so that case is diagnosable the first time it appears.
+
 ## 0.37 — a whole light list in one call, and resolved cell lighting
 
 `cell.references {includeLightRadius:true}` is now enough to build a cell's light list without walking
