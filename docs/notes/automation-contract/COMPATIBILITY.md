@@ -459,6 +459,14 @@ cells. The reply without the flag is unchanged.
 (`constant`/`scalar`/`exponent`/`godRaysNearClip`) and FO4's height-fog cell-lighting fields. TES5
 replies gain only `fadeValue`; both changes are additive and gated on the flag.
 
+## 0.39 — winning cell references
+
+`cell.references` now defaults to the effective load order for CELL and WRLD+grid
+requests. An override supplies row values without changing its originating locator;
+`sourceFile` distinguishes the two. New references in plugin child groups are
+included. Set `winning:false` to reproduce the addressed-file enumeration and row
+shape from 0.38. As before, the command does not persist edits.
+
 ## What stays additive
 
 - New fields under `supports.*` subtrees.

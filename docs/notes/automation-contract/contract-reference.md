@@ -888,6 +888,29 @@ records return an explicitly empty `parents: []` when requested. If
 - `ordering: "nearest-first"`
 - `relationKey: "parents"`
 
+## 0.39 — `cell.references` uses winning overrides by default
+
+For both a CELL and a WRLD exterior `grid`, the command walks all loaded versions of
+matching cells and returns each REFR/ACHR load-order FormID once. The row uses the
+current xEdit winner, including unsaved overrides and new references introduced by a
+plugin. A reference whose winner is filed under another CELL belongs to that CELL.
+`file` and `formId` identify the originating record; `sourceFile` names the plugin
+supplying the row's placement, selected base link, flags and other reference fields.
+The linked base uses the existing `BaseRecord` resolution; this does not implement a
+separate winning-base or CELL-lighting policy.
+
+`flags` is the winner's raw unsigned record-header mask (not the `baseLight.flags`
+mask). `deleted` and `initiallyDisabled` still reflect its header; neither removes
+the row. When present, `xesp` reports the enable parent's `{file, formId}` (or
+`reference` display text if unresolved), raw `flags`, and `oppositeOfParent`.
+This is authored data, not a prediction of runtime enable state.
+
+The optional boolean `winning:false` restores 0.38's exact addressed-file child-group
+walk and row shape, without `sourceFile`, `flags` or `xesp`. It does not force the
+origin file if the caller explicitly addresses an override. `maxRefs`, `offset`
+and `limit` apply to the deduplicated roster in winning mode. Capability:
+`supports.cellReferencesWinning`.
+
 ## 0.38 — FO4 coverage for the one-call light list
 
 FO4's light and cell-lighting records are a superset of TES5's, not a different shape (the `LIGH\DATA`
