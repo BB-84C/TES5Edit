@@ -7,27 +7,34 @@ unit xeAutomationCommandsCells;
   off the cell. It never walks up to the worldspace, so a request always stays inside the cell
   the caller asked for.
 
-  Each entry carries the winning record identity, its base object (with the resolution the callers
-  used to reimplement by hand: BaseRecord instead of the NAME display string, and the base Model
-  path), the raw DATA position/rotation, XSCL, the disabled/deleted record flags, XLKR and the
-  owning cell. Paging is offset/limit over the collected list.
+  By default, enumerate the master and override child groups, then serialize one winning REFR/ACHR
+  per load-order FormID. `file` identifies the origin and `sourceFile` the winning version.
+  With `winning:false`, use only the addressed record's physical child groups, as in 0.38.
+  Paging is offset/limit over the collected list.
 
   Read-only: nothing is mutated and no file is saved. }
 
 interface
 
+uses JsonDataObjects, wbInterface;
+
 procedure xeAutomationRegisterCellCommands;
+function xeCellGridCoord(const ACell: IwbMainRecord; var AX, AY: Integer): Boolean;
+procedure xeCellCollectWinningGridRange(const AWorld: IwbMainRecord; const AMin, AMax: TwbGridCell;
+  var AList: TDynMainRecords);
+procedure xeCellRequireWaterSupport;
+procedure xeCellWriteWater(const ATarget: TJsonObject; const ACell, AWorld: IwbMainRecord;
+  const AWinning: Boolean);
 
 implementation
 
 uses
   SysUtils,
   Classes,
+  Generics.Collections,
   Math,
   Variants,
   Windows,
-  JsonDataObjects,
-  wbInterface,
   wbImplementation,
   wbDefinitionsSignatures,
   xeAutomationDataLookup,
@@ -44,8 +51,8 @@ const
   xeCellRefsMaxGroupDepth = 6;
 
 type
-  TxeCellRefList = array of IwbMainRecord;
-  TxeCellList = array of IwbMainRecord;
+  TxeCellRefList = TDynMainRecords;
+  TxeCellList = TDynMainRecords;
 
 // Reject arguments the command does not understand instead of silently ignoring them: a typo in
 // a switch name otherwise produces a successful-looking reply with the requested data missing.
@@ -595,8 +602,8 @@ begin
   Result := True;
 end;
 
-procedure xeCellCollectGridCells(const AGroup: IwbGroupRecord; ADepth, AX, AY: Integer;
-  var AList: TxeCellList);
+procedure xeCellCollectGridCells(const AGroup: IwbGroupRecord; const ADepth: Integer;
+  const AMin, AMax: TwbGridCell; var AList: TxeCellList);
 var
   i, lX, lY: Integer;
   lElement: IwbElement;
@@ -610,7 +617,7 @@ begin
     if not Assigned(lElement) then
       Continue;
     if Supports(lElement, IwbGroupRecord, lSubGroup) then begin
-      xeCellCollectGridCells(lSubGroup, ADepth + 1, AX, AY, AList);
+      xeCellCollectGridCells(lSubGroup, ADepth + 1, AMin, AMax, AList);
       Continue;
     end;
     if not Supports(lElement, IwbMainRecord, lRecord) then
@@ -619,21 +626,154 @@ begin
       Continue;
     if not xeCellGridCoord(lRecord, lX, lY) then
       Continue;
-    if (lX <> AX) or (lY <> AY) then
+    if (lX < AMin.x) or (lX > AMax.x) or (lY < AMin.y) or (lY > AMax.y) then
       Continue;
     SetLength(AList, Length(AList) + 1);
     AList[Pred(Length(AList))] := lRecord;
   end;
 end;
 
+procedure xeCellCollectWinningGridRange(const AWorld: IwbMainRecord; const AMin, AMax: TwbGridCell;
+  var AList: TDynMainRecords);
+var
+  lWorld, lVersion, lCell: IwbMainRecord;
+  lCandidates: TxeCellList;
+  lSeen: TDictionary<Cardinal, Byte>;
+  i: Integer;
+  lID: Cardinal;
+begin
+  lWorld := AWorld.MasterOrSelf;
+  lSeen := TDictionary<Cardinal, Byte>.Create;
+  try
+    // Use the same scan as legacy mode on each WRLD version. In FO4 the persistent CELL
+    // can match [0,0] while sitting directly under the WRLD, outside the exterior block tree.
+    for i := -1 to Pred(lWorld.OverrideCount) do begin
+      if i < 0 then
+        lVersion := lWorld
+      else
+        lVersion := lWorld.Overrides[i];
+      lCandidates := nil;
+      xeCellCollectGridCells(lVersion.ChildGroup, 0, AMin, AMax, lCandidates);
+      for lCell in lCandidates do begin
+        lID := lCell.LoadOrderFormID.ToCardinal;
+        if lSeen.ContainsKey(lID) then
+          Continue;
+        lSeen.Add(lID, 0);
+        AList.Add(lCell.MasterOrSelf);
+      end;
+    end;
+  finally
+    lSeen.Free;
+  end;
+end;
+
+procedure xeCellRequireWaterSupport;
+begin
+  if not (wbGameMode in [gmTES5, gmSSE, gmFO4]) then
+    raise ExeAutomationError.Create(xeAutomationErrorUnsupportedGameMode,
+      'Water metadata is supported for TES5 and Fallout 4');
+end;
+
+function xeCellReadWaterHeight(const AElement: IwbElement; const ATarget: TJsonObject;
+  const AValueKey: string): string;
+var
+  lSnapshot: TwbLeafPayloadSnapshot;
+  lReason: string;
+  lBits: Cardinal;
+  lHeight: Single;
+begin
+  ATarget.O[AValueKey] := nil;
+  Result := 'missing';
+  if not Assigned(AElement) then
+    Exit;
+  if not wbTryCopyStableLeafPayload(AElement, 4, lSnapshot, lReason) or
+     (Length(lSnapshot.Payload) <> 4) then
+    Exit;
+  Move(lSnapshot.Payload[0], lBits, SizeOf(lBits));
+  // xEdit displays the extrema as Default/Min. Neither is a renderable Z coordinate.
+  if (lBits = $7F7FFFFF) or (lBits = $FF7FFFFF) then
+    Exit('sentinel');
+  if (lBits and $7F800000) = $7F800000 then
+    Exit; // Non-finite payload: no usable height.
+  Move(lBits, lHeight, SizeOf(lHeight));
+  ATarget.F[AValueKey] := xeCellSafeFloat(lHeight);
+  Result := 'explicit';
+end;
+
+procedure xeCellWriteWater(const ATarget: TJsonObject; const ACell, AWorld: IwbMainRecord;
+  const AWinning: Boolean);
+var
+  lCell, lWorld, lAncestor: IwbMainRecord;
+  lType: IwbElement;
+  lTypeID: TwbFormID;
+  lHeight, lWorldDefault, lLodHeight: TJsonObject;
+  lFlags: Integer;
+begin
+  lCell := ACell;
+  lWorld := AWorld;
+  if AWinning then
+    lCell := lCell.MasterOrSelf.HighestOverrideOrSelf[High(Integer)];
+  if not Assigned(lWorld) then
+    for lAncestor in xeAutomationCollectAncestorChain(lCell, 16) do
+      if lAncestor.Signature = 'WRLD' then begin
+        lWorld := lAncestor;
+        Break;
+      end;
+  if AWinning and Assigned(lWorld) then
+    lWorld := lWorld.MasterOrSelf.HighestOverrideOrSelf[High(Integer)];
+
+  lFlags := xeCellElementInt(lCell.ElementBySignature[DATA]);
+  ATarget.B['has'] := (lFlags and $02) <> 0;
+  ATarget.B['noLodWater'] := (lFlags and $08) <> 0;
+  lHeight := ATarget.O['height'];
+  lHeight.S['state'] := xeCellReadWaterHeight(lCell.ElementBySignature[XCLW], lHeight, 'value');
+  lWorldDefault := ATarget.O['worldDefault'];
+  lWorldDefault.S['source'] := 'WRLD DNAM';
+  lLodHeight := ATarget.O['lodHeight'];
+  lLodHeight.S['source'] := 'WRLD NAM4';
+  if Assigned(lWorld) then begin
+    xeCellReadWaterHeight(xeCellChildByPath(lWorld, 'DNAM\Default Water Height'), lWorldDefault, 'height');
+    xeCellReadWaterHeight(xeCellChildByPath(lWorld, 'LOD Data\NAM4'), lLodHeight, 'value');
+  end else begin
+    lWorldDefault.O['height'] := nil;
+    lLodHeight.O['value'] := nil;
+  end;
+  lType := lCell.ElementBySignature[XCWT];
+  if Assigned(lType) then begin
+    lTypeID := TwbFormID.FromCardinal(lType.NativeValue);
+    if not lTypeID.IsNull then begin
+      lTypeID := lCell._File.FileFormIDtoLoadOrderFormID(lTypeID, lType.MastersUpdated);
+      if not lTypeID.IsNull then
+        ATarget.S['waterType'] := lTypeID.ToString(False);
+    end;
+  end;
+end;
+
+function xeCellReferenceParent(const AReference: IwbMainRecord): IwbMainRecord;
+var
+  lContainer: IwbContainer;
+  lGroup: IwbGroupRecord;
+begin
+  Result := nil;
+  lContainer := AReference.Container;
+  while Supports(lContainer, IwbGroupRecord, lGroup) do begin
+    if lGroup.GroupType = 6 then begin
+      Result := lGroup.ChildrenOf;
+      Exit;
+    end;
+    lContainer := lGroup.Container;
+  end;
+end;
+
 procedure xeCellCollectGroup(const AGroup: IwbGroupRecord; ADepth: Integer;
-  const AMaxRefs: Integer; var AList: TxeCellRefList; var AScanned: Integer;
-  var ATruncated: Boolean);
+  const AMaxRefs: Integer; const ACell: IwbMainRecord; const ASeen: TDictionary<Cardinal, Byte>;
+  var AList: TxeCellRefList; var AScanned: Integer; var ATruncated: Boolean);
 var
   i: Integer;
   lElement: IwbElement;
   lSubGroup: IwbGroupRecord;
-  lRecord: IwbMainRecord;
+  lRecord, lWinner, lParent: IwbMainRecord;
+  lID: Cardinal;
   lSignature: string;
 begin
   if ATruncated or (not Assigned(AGroup)) or (ADepth > xeCellRefsMaxGroupDepth) then
@@ -646,7 +786,8 @@ begin
       Continue;
     Inc(AScanned);
     if Supports(lElement, IwbGroupRecord, lSubGroup) then begin
-      xeCellCollectGroup(lSubGroup, ADepth + 1, AMaxRefs, AList, AScanned, ATruncated);
+      xeCellCollectGroup(lSubGroup, ADepth + 1, AMaxRefs, ACell, ASeen,
+        AList, AScanned, ATruncated);
       Continue;
     end;
     if not Supports(lElement, IwbMainRecord, lRecord) then
@@ -654,40 +795,95 @@ begin
     lSignature := UpperCase(Trim(lRecord.Signature));
     if (lSignature <> 'REFR') and (lSignature <> 'ACHR') then
       Continue;
+    if Assigned(ASeen) then begin
+      lID := lRecord.LoadOrderFormID.ToCardinal;
+      if ASeen.ContainsKey(lID) then
+        Continue;
+      // Use the live override chain (independent of the reverse-reference table). The native
+      // accessor also sorts new overrides by load order before choosing a non-partial version.
+      lWinner := lRecord.MasterOrSelf.HighestOverrideOrSelf[High(Integer)];
+      if not lRecord.Equals(lWinner) then begin
+        lParent := xeCellReferenceParent(lWinner);
+        // A reference reparented by its winner belongs only to the destination cell. For an
+        // unresolved parent keep the row (including deletion tombstones) rather than losing it.
+        if Assigned(lParent) and (lParent.LoadOrderFormID <> ACell.LoadOrderFormID) then
+          Continue;
+      end;
+      lRecord := lWinner;
+      ASeen.Add(lID, 0);
+    end;
     if Length(AList) >= AMaxRefs then begin
       ATruncated := True;
       Exit;
     end;
-    SetLength(AList, Length(AList) + 1);
-    AList[Pred(Length(AList))] := lRecord;
+    AList.Add(lRecord);
   end;
+end;
+
+procedure xeCellWriteEnableParent(const AReference: IwbMainRecord; const ATarget: TJsonObject);
+var
+  lXesp, lLink: IwbElement;
+  lParent: IwbMainRecord;
+  lData: TJsonObject;
+  lFlags: Integer;
+begin
+  lXesp := xeCellChildByPath(AReference, 'XESP');
+  if not Assigned(lXesp) then
+    Exit;
+  lData := ATarget.O['xesp'];
+  lLink := xeCellStructChild(lXesp, 0);
+  lParent := xeCellResolveFormElement(lLink);
+  if Assigned(lParent) then begin
+    lData.S['file'] := lParent.MasterOrSelf._File.FileName;
+    lData.S['formId'] := lParent.LoadOrderFormID.ToString(False);
+  end else if Assigned(lLink) then
+    lData.S['reference'] := lLink.EditValue;
+  lFlags := Trunc(xeCellStructFloat(lXesp, 1));
+  lData.I['flags'] := lFlags;
+  lData.B['oppositeOfParent'] := (lFlags and 1) <> 0;
 end;
 
 function xeAutomationCellReferences(const AArgs: TJsonObject): TJsonObject;
 var
   lFile: IwbFile;
-  lRecord, lCell, lBase: IwbMainRecord;
-  lGroup: IwbGroupRecord;
+  lRecord, lCell, lBase, lOrigin, lCellVersion, lWaterWorld: IwbMainRecord;
+  lSeen: TDictionary<Cardinal, Byte>;
   lGrid: TwbGridCell;
   lGridPair: TJsonArray;
   lRefs: TxeCellRefList;
   lCells: TxeCellList;
   lPerCellCounts: array of Integer;
   lRefCellIndex: array of Integer;
-  lCellIndex, lCellStart: Integer;
+  lCellIndex, lCellStart, lVersionIndex: Integer;
   lRefsArray: TJsonArray;
   lRefObject, lBaseObject, lCellObject: TJsonObject;
   lCellsArray: TJsonArray;
   lOffset, lLimit, lMaxRefs, lScanned, i, lTotal, lLast: Integer;
-  lTruncated: Boolean;
+  lTruncated, lWinning: Boolean;
   lFormID, lSignature, lBaseFormID, lXlkr, lCellName: string;
   lScale: Double;
-  lIncludeLightRadius: Boolean;
+  lIncludeLightRadius, lIncludeWater: Boolean;
   lXrds, lFadeElement: IwbElement;
   lIsLightBase: Boolean;
 begin
   xeCellRejectUnknownArgs(AArgs,
-    ['file', 'formId', 'grid', 'offset', 'limit', 'maxRefs', 'includeLightRadius']);
+    ['file', 'formId', 'grid', 'offset', 'limit', 'maxRefs', 'includeLightRadius', 'winning', 'includeWater']);
+
+  lIncludeWater := False;
+  if AArgs.Contains('includeWater') then begin
+    if AArgs.Types['includeWater'] <> jdtBool then
+      raise xeAutomationInvalidRequest('Automation cell.references includeWater must be a boolean');
+    lIncludeWater := AArgs.B['includeWater'];
+    if lIncludeWater then
+      xeCellRequireWaterSupport;
+  end;
+
+  lWinning := True;
+  if AArgs.Contains('winning') then begin
+    if AArgs.Types['winning'] <> jdtBool then
+      raise xeAutomationInvalidRequest('Automation cell.references winning must be a boolean');
+    lWinning := AArgs.B['winning'];
+  end;
 
   // Optional per-reference light radius. XRDS is a float subrecord on the reference itself, so it is
   // only read for references whose base is a LIGH record and only when the caller asks for it; the
@@ -721,7 +917,10 @@ begin
     lGrid.x := Integer(lGridPair.L[0]);
     lGrid.y := Integer(lGridPair.L[1]);
     SetLength(lCells, 0);
-    xeCellCollectGridCells(lRecord.ChildGroup, 0, lGrid.x, lGrid.y, lCells);
+    if lWinning then
+      xeCellCollectWinningGridRange(lRecord, lGrid, lGrid, lCells);
+    if Length(lCells) = 0 then
+      xeCellCollectGridCells(lRecord.ChildGroup, 0, lGrid, lGrid, lCells);
     if Length(lCells) = 0 then begin
       // Fall back to the block-tree lookup for worldspaces whose cells carry no readable XCLC.
       lCell := lRecord.ChildByGridCell[lGrid];
@@ -777,16 +976,35 @@ begin
   SetLength(lRefCellIndex, lMaxRefs);
   lScanned := 0;
   lTruncated := False;
-  for lCellIndex := 0 to Pred(Length(lCells)) do begin
-    lCellStart := Length(lRefs);
-    lGroup := lCells[lCellIndex].ChildGroup;
-    if Assigned(lGroup) then
-      xeCellCollectGroup(lGroup, 0, lMaxRefs, lRefs, lScanned, lTruncated);
-    lPerCellCounts[lCellIndex] := Length(lRefs) - lCellStart;
-    for i := lCellStart to Pred(Length(lRefs)) do
-      lRefCellIndex[i] := lCellIndex;
-    if lTruncated then
-      Break;
+  lSeen := nil;
+  if lWinning then
+    lSeen := TDictionary<Cardinal, Byte>.Create;
+  try
+    for lCellIndex := 0 to Pred(Length(lCells)) do begin
+      lCellStart := Length(lRefs);
+      if lWinning then begin
+        lOrigin := lCells[lCellIndex].MasterOrSelf;
+        for lVersionIndex := -1 to Pred(lOrigin.OverrideCount) do begin
+          if lVersionIndex < 0 then
+            lCellVersion := lOrigin
+          else
+            lCellVersion := lOrigin.Overrides[lVersionIndex];
+          xeCellCollectGroup(lCellVersion.ChildGroup, 0, lMaxRefs, lOrigin, lSeen,
+            lRefs, lScanned, lTruncated);
+          if lTruncated then
+            Break;
+        end;
+      end else
+        xeCellCollectGroup(lCells[lCellIndex].ChildGroup, 0, lMaxRefs, lCells[lCellIndex], nil,
+          lRefs, lScanned, lTruncated);
+      lPerCellCounts[lCellIndex] := Length(lRefs) - lCellStart;
+      for i := lCellStart to Pred(Length(lRefs)) do
+        lRefCellIndex[i] := lCellIndex;
+      if lTruncated then
+        Break;
+    end;
+  finally
+    lSeen.Free;
   end;
 
   Result := TJsonObject.Create;
@@ -802,12 +1020,18 @@ begin
     lCellName := xeCellSafePathValue(lCell, 'FULL');
     if lCellName <> '' then
       Result.O['cell'].S['name'] := lCellName;
+    if lIncludeWater then begin
+      lWaterWorld := nil;
+      if AArgs.Contains('grid') then
+        lWaterWorld := lRecord;
+      xeCellWriteWater(Result.O['cell'].O['water'], lCell, lWaterWorld, lWinning);
+    end;
     if AArgs.Contains('grid') then begin
       Result.O['grid'].A['pair'].Add(lGrid.x);
       Result.O['grid'].A['pair'].Add(lGrid.y);
       // Starfield can split one grid across several CELL records; report each contributor so a
       // consumer can tell "the grid has 3449 references" from "one of its cells has 3392".
-      if Length(lCells) > 1 then begin
+      if (Length(lCells) > 1) or lIncludeWater then begin
         lCellsArray := Result.O['grid'].A['cells'];
         Result.O['grid'].I['cellCount'] := Length(lCells);
         for lCellIndex := 0 to Pred(Length(lCells)) do begin
@@ -818,6 +1042,8 @@ begin
           if Trim(lCells[lCellIndex].EditorID) <> '' then
             lCellObject.S['editorId'] := lCells[lCellIndex].EditorID;
           lCellObject.I['referenceCount'] := lPerCellCounts[lCellIndex];
+          if lIncludeWater then
+            xeCellWriteWater(lCellObject.O['water'], lCells[lCellIndex], lWaterWorld, lWinning);
         end;
       end;
     end;
@@ -841,7 +1067,11 @@ begin
       lRefObject := lRefsArray.AddObject;
       lFormID := lRefs[i].LoadOrderFormID.ToString(False);
       lSignature := lRefs[i].Signature;
-      lRefObject.S['file'] := lRefs[i]._File.FileName;
+      if lWinning then begin
+        lRefObject.S['file'] := lRefs[i].MasterOrSelf._File.FileName;
+        lRefObject.S['sourceFile'] := lRefs[i]._File.FileName;
+      end else
+        lRefObject.S['file'] := lRefs[i]._File.FileName;
       lRefObject.S['formId'] := lFormID;
       lRefObject.S['signature'] := lSignature;
       if Trim(lRefs[i].EditorID) <> '' then
@@ -925,6 +1155,10 @@ begin
 
       lRefObject.B['initiallyDisabled'] := lRefs[i].IsInitiallyDisabled;
       lRefObject.B['deleted'] := lRefs[i].IsDeleted;
+      if lWinning then begin
+        lRefObject.L['flags'] := lRefs[i].Flags._Flags;
+        xeCellWriteEnableParent(lRefs[i], lRefObject);
+      end;
 
       lXlkr := xeCellSafePathValue(lRefs[i], 'XLKR');
       if lXlkr <> '' then

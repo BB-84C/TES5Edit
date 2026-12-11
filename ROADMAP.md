@@ -1707,6 +1707,30 @@ Impact on later phases:
 - Callers no longer need a follow-up `elements.copy_child_to` for MHDT; `copyRecordBody:true` is enough for a WRLD override. `Large References`/RNAM still stays out by CK rule.
 - The x64 LiteDebug build is the deployed artifact; serve mode suppresses upstream's "you started the 64bit version" prompt, so x64 is safe for SSE automation but a GUI/manual run on SSE would show it.
 
+## Water metadata for exterior cells (contract 0.40, 2026-12-11)
+
+Opting in to `includeWater` reads authored water flags, XCLW, WRLD default and LOD heights,
+and optional XCWT through `terrain.land_layers` or `cell.references`, including CELLs with no
+LAND. No extra reference indexing is needed. The two explicit float extrema are distinguished
+from absence and from ordinary heights, including zero; the daemon does not infer engine fallback.
+
+Acceptance uses the Riverwood and Cambridge 3×3 Stock grids and the Commonwealth [0,0]
+water-bearing CELL `00018AA2` without LAND. Both request shapes agree on CELL water metadata;
+legacy readback is unchanged when the option is omitted or false.
+
+## Winning cell references (contract 0.39, 2026-12-11)
+
+The selected file's CELL child group used to hide both overrides of its references and new references
+introduced in plugin child groups. `cell.references` now enumerates loaded CELL versions and resolves
+one live winning REFR/ACHR per FormID. It keeps the originating locator separate from `sourceFile` and
+preserves deletion/enable-parent information. WRLD+grid includes all matching CELLs, including FO4's
+world-level persistent CELL. `winning:false` preserves the 0.38 addressed-file behavior.
+
+Acceptance: without saving, an override moves the Sleeping Giant Inn chest (`0006014C`) from
+X `-705.437744` to `-605.437744`, and the Earl Sterling's House light (`00138E61`) from
+`1609.536011` to `1709.536011`. The default roster reads the new position and the source ESP;
+`winning:false` still reads the original position in both games.
+
 ## FO4 coverage for the light list (contract 0.38, 2026-12-10)
 
 FO4 turned out to be a superset of TES5 here rather than a different layout: same LIGH\DATA sequence,

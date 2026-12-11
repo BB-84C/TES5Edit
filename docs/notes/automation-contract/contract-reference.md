@@ -888,9 +888,72 @@ records return an explicitly empty `parents: []` when requested. If
 - `ordering: "nearest-first"`
 - `relationKey: "parents"`
 
+## 0.40 — opt-in CELL/WRLD water metadata
+
+For TES5/SSE and Fallout 4, `terrain.land_layers` and `cell.references` accept
+`includeWater:true`. Omission and `false` retain the prior enumeration and
+response. Look for `supports.cellWaterMetadata` before sending the new argument.
+
+`terrain.land_layers` attaches `water` and `landPresent` to each `cells[]` row.
+In this mode it enumerates the exterior CELLs at every requested coordinate
+across loaded WRLD versions, once per FormID; more than one distinct CELL can
+share a coordinate. A CELL without a live LAND still appears in `cells[]` with
+`landPresent:false` and without LAND payload. `missing[]` still identifies grid
+coordinates without a resolved CELL. Water is from the winning CELL and the
+winning WRLD; LAND may be inherited from another physical version of the CELL.
+
+`cell.references` attaches `water` to `cell`, and for WRLD+grid also to every
+`grid.cells[]` entry, including when the grid contains one CELL or no references.
+The water blocks are not paged with the references. `winning:false` continues
+to read the addressed physical records, including for water metadata.
+
+```json
+{"has":true,"noLodWater":false,"height":{"state":"sentinel","value":null},
+ "worldDefault":{"height":450,"source":"WRLD DNAM"},
+ "lodHeight":{"value":450,"source":"WRLD NAM4"},"waterType":"00000018"}
+```
+
+- TES5: `CELL\DATA` bit 1 (`0x0002`) = `Has Water`; bit 3 (`0x0008`) = `No LOD Water`,
+  per `Core/wbDefinitionsTES5.pas`.
+- Fallout 4: the same bit masks are explicitly annotated in
+  `Core/wbDefinitionsFO4.pas`. These are CELL data flags, not record-header flags.
+- `height` reports `CELL\XCLW`: a finite ordinary f32 gives `explicit` and
+  its height in native game units (zero is valid); an absent or unreadable height
+  gives `missing` and `null`. Raw f32 bits `0x7F7FFFFF` and `0xFF7FFFFF`
+  (xEdit display `Default` and `Min`) give `sentinel` and `null`.
+- `worldDefault.height` is the selected WRLD's `DNAM\Default Water Height`, and
+  `lodHeight.value` is that WRLD's `NAM4`. Both may be null. Neither field is
+  copied into `height.value`; this is record data, not an engine prediction of
+  sentinel behavior or parent-worldspace inheritance. `waterType` is the
+  load-order FormID of a non-null `CELL\XCWT`, omitted when absent.
+
+## 0.39 — `cell.references` uses winning overrides by default
+
+For both a CELL and a WRLD exterior `grid`, the command walks all loaded versions of
+matching cells and returns each REFR/ACHR load-order FormID once. The row uses the
+current xEdit winner, including unsaved overrides and new references introduced by a
+plugin. A reference whose winner is filed under another CELL belongs to that CELL.
+`file` and `formId` identify the originating record; `sourceFile` names the plugin
+supplying the row's placement, selected base link, flags and other reference fields.
+The linked base uses the existing `BaseRecord` resolution; this does not implement a
+separate winning-base or CELL-lighting policy.
+
+`flags` is the winner's raw unsigned record-header mask (not the `baseLight.flags`
+mask). `deleted` and `initiallyDisabled` still reflect its header; neither removes
+the row. When present, `xesp` reports the enable parent's `{file, formId}` (or
+`reference` display text if unresolved), raw `flags`, and `oppositeOfParent`.
+This is authored data, not a prediction of runtime enable state.
+
+The optional boolean `winning:false` restores 0.38's exact addressed-file child-group
+walk and row shape, without `sourceFile`, `flags` or `xesp`. It does not force the
+origin file if the caller explicitly addresses an override. `maxRefs`, `offset`
+and `limit` apply to the deduplicated roster in winning mode. Capability:
+`supports.cellReferencesWinning`.
+
 ## 0.38 — FO4 coverage for the one-call light list
 
-FO4's light and cell-lighting records are a superset of TES5's, not a different shape: `LIGH\DATA` has
+FO4's light and cell-lighting records are a superset of TES5's, not a different shape (the `LIGH\DATA`
+flags table above is per game — the shadow bits agree, the low bits do not): `LIGH\DATA` has
 the same `Time/Radius/Color/Flags/Falloff/FOV/Near Clip/Flicker Effect/Value/Weight` sequence (without
 the inverse-square union), `CELL\XCLL` and `LGTM\DATA` carry the same first fourteen fields and the same
 `Inherits` flag word, and `LTMP` → `LGTM` resolves the same way. Three things were missing and are now
@@ -927,10 +990,47 @@ each light's elements.
               "value": 0.0, "weight": 0.0}
 ```
 
-`color` is 0..1 (authored byte/255). `flags` is the record's raw bitfield — for TES5 that is
-`0x1 Dynamic`, `0x8 Flicker`, `0x100 Shadow Spotlight`, `0x400 Shadow Omnidirectional` (9 =
-Dynamic+Flicker, 4105 = Dynamic+Flicker+Shadow Omnidirectional); `flagsBinary` keeps xEdit's own
-rendering of the same word. Fields whose definition depends on flags (falloff vs inverse-square, FOV vs
+`color` is 0..1 (authored byte/255). `flags` is the record's raw bitfield and `flagsBinary` keeps
+xEdit's own rendering of the same word. The bit meanings below are copied from xEdit's own
+`wbDefinitions` (`Core/wbDefinitionsTES5.pas`, `Core/wbDefinitionsFO4.pas`, `LIGH\DATA` -> `Flags`) —
+do not maintain a private table, and do not renumber bits by reading the flag text (a caller that did
+that turned `Dynamic|Flicker` into `Dynamic|Negative`):
+
+TES5 (`{n}` in the definition is a bit index, so `{0}` = 0x00000001):
+
+| mask | meaning | | mask | meaning |
+|---|---|---|---|---|
+| 0x00000001 | Dynamic | | 0x00000100 | Pulse Slow |
+| 0x00000002 | Can be Carried | | 0x00000200 | Spot Light |
+| 0x00000004 | Negative | | 0x00000400 | Shadow Spotlight |
+| 0x00000008 | Flicker | | 0x00000800 | Shadow Hemisphere |
+| 0x00000010 | Unknown 4 | | 0x00001000 | Shadow Omnidirectional |
+| 0x00000020 | Off By Default | | 0x00002000 | Portal-strict |
+| 0x00000040 | Flicker Slow | | 0x00004000 | Inverse Square (SSE only) |
+| 0x00000080 | Pulse | | | |
+
+FO4:
+
+| mask | meaning | | mask | meaning |
+|---|---|---|---|---|
+| 0x00000001 | Unknown 0 | | 0x00002000 | Unknown 13 |
+| 0x00000002 | Can be Carried | | 0x00004000 | NonShadow Spotlight |
+| 0x00000004 | Unknown 2 | | 0x00008000 | Non Specular |
+| 0x00000008 | Flicker | | 0x00010000 | Attenuation Only |
+| 0x00000010 | Unknown 4 | | 0x00020000 | NonShadow Box |
+| 0x00000020 | Off By Default | | 0x00040000 | Ignore Roughness |
+| 0x00000040 | Unknown 6 | | 0x00080000 | No Rim Lighting |
+| 0x00000080 | Pulse | | 0x00100000 | Ambient Only |
+| 0x00000100 | Unknown 8 | | 0x00200000 | Unknown 21 |
+| 0x00000200 | Unknown 9 | | 0x00000400 | Shadow Spotlight |
+| 0x00000800 | Shadow Hemisphere | | 0x00001000 | Shadow OmniDirectional |
+
+The three shadow bits (`0x400` / `0x800` / `0x1000`) mean the same thing in both games, and `0x8` is
+`Flicker` in both. What actually differs is the low/middle range: TES5 spends `0x4` on `Negative`,
+`0x40` on `Flicker Slow`, `0x100` on `Pulse Slow` and `0x200` on `Spot Light`, where FO4 leaves those
+as `Unknown`, and FO4 assigns real meanings to `0x4000`–`0x200000` where TES5 only has `Inverse Square`
+at `0x4000`. Verified against record data: TES5 `4105` = `0x1009` = `Dynamic` + `Flicker` +
+`Shadow Omnidirectional`. Fields whose definition depends on flags (falloff vs inverse-square, FOV vs
 size, flicker) appear only when the record carries them.
 
 **The reply now carries `cellLighting`** (interior cells), resolving `CELL\XCLL` against its lighting
