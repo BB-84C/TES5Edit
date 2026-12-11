@@ -467,6 +467,13 @@ requests. An override supplies row values without changing its originating locat
 included. Set `winning:false` to reproduce the addressed-file enumeration and row
 shape from 0.38. As before, the command does not persist edits.
 
+## 0.40 — water metadata on demand
+
+`includeWater:true` adds water metadata to TES5/SSE and FO4 `cell.references`
+and `terrain.land_layers`. For the latter, only the opt-in shape includes
+resolved CELLs without LAND in `cells[]`; test `landPresent` before reading
+LAND payload. Omission and `false` preserve the 0.39 response.
+
 ## What stays additive
 
 - New fields under `supports.*` subtrees.

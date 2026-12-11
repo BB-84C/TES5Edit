@@ -888,6 +888,45 @@ records return an explicitly empty `parents: []` when requested. If
 - `ordering: "nearest-first"`
 - `relationKey: "parents"`
 
+## 0.40 — opt-in CELL/WRLD water metadata
+
+For TES5/SSE and Fallout 4, `terrain.land_layers` and `cell.references` accept
+`includeWater:true`. Omission and `false` retain the prior enumeration and
+response. Look for `supports.cellWaterMetadata` before sending the new argument.
+
+`terrain.land_layers` attaches `water` and `landPresent` to each `cells[]` row.
+In this mode it enumerates the exterior CELLs at every requested coordinate
+across loaded WRLD versions, once per FormID; more than one distinct CELL can
+share a coordinate. A CELL without a live LAND still appears in `cells[]` with
+`landPresent:false` and without LAND payload. `missing[]` still identifies grid
+coordinates without a resolved CELL. Water is from the winning CELL and the
+winning WRLD; LAND may be inherited from another physical version of the CELL.
+
+`cell.references` attaches `water` to `cell`, and for WRLD+grid also to every
+`grid.cells[]` entry, including when the grid contains one CELL or no references.
+The water blocks are not paged with the references. `winning:false` continues
+to read the addressed physical records, including for water metadata.
+
+```json
+{"has":true,"noLodWater":false,"height":{"state":"sentinel","value":null},
+ "worldDefault":{"height":450,"source":"WRLD DNAM"},
+ "lodHeight":{"value":450,"source":"WRLD NAM4"},"waterType":"00000018"}
+```
+
+- TES5: `CELL\DATA` bit 1 (`0x0002`) = `Has Water`; bit 3 (`0x0008`) = `No LOD Water`,
+  per `Core/wbDefinitionsTES5.pas`.
+- Fallout 4: the same bit masks are explicitly annotated in
+  `Core/wbDefinitionsFO4.pas`. These are CELL data flags, not record-header flags.
+- `height` reports `CELL\XCLW`: a finite ordinary f32 gives `explicit` and
+  its height in native game units (zero is valid); an absent or unreadable height
+  gives `missing` and `null`. Raw f32 bits `0x7F7FFFFF` and `0xFF7FFFFF`
+  (xEdit display `Default` and `Min`) give `sentinel` and `null`.
+- `worldDefault.height` is the selected WRLD's `DNAM\Default Water Height`, and
+  `lodHeight.value` is that WRLD's `NAM4`. Both may be null. Neither field is
+  copied into `height.value`; this is record data, not an engine prediction of
+  sentinel behavior or parent-worldspace inheritance. `waterType` is the
+  load-order FormID of a non-null `CELL\XCWT`, omitted when absent.
+
 ## 0.39 — `cell.references` uses winning overrides by default
 
 For both a CELL and a WRLD exterior `grid`, the command walks all loaded versions of
