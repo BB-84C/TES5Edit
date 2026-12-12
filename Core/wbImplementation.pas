@@ -276,7 +276,6 @@ type
   TwbCopyRefusal = record
     FileRef: IwbFile;
     Message: string;
-    IsOverride: Boolean;
   end;
 
 threadvar
@@ -289,13 +288,22 @@ var
   lPrevious: PwbCopyRefusal;
 begin
   lState.FileRef := aFile;
-  lState.IsOverride := not aAsNew;
   lPrevious := wbActiveCopyRefusal;
   wbActiveCopyRefusal := @lState;
+  // A daemon copy is an internal edit. Members marked dfInternalEditOnly (Starfield
+  // reflection streams among them) are assigned only inside this scope; without it they
+  // are silently skipped and the copied record keeps an EMPTY stream, which the byte
+  // comparison against the master rejects.
+  var lInternalEdit := wbBeginInternalEdit(True);
   try
-    Result := wbCopyElementToFile(aSource, aFile, aAsNew, aDeepCopy,
-      aPrefixRemove, aSuffixRemove, aPrefix, aSuffix, aAllowOverwrite);
-    aRefusal := lState.Message;
+    try
+      Result := wbCopyElementToFile(aSource, aFile, aAsNew, aDeepCopy,
+        aPrefixRemove, aSuffixRemove, aPrefix, aSuffix, aAllowOverwrite);
+      aRefusal := lState.Message;
+    finally
+      if lInternalEdit then
+        wbEndInternalEdit;
+    end;
   finally
     wbActiveCopyRefusal := lPrevious;
   end;
@@ -326,66 +334,12 @@ begin
   for var i := 0 to Pred(lContainer.ElementCount) do begin
     lChild := lContainer.Elements[i];
     if Assigned(lChild) and lChild.ContainsReflection and
-       (wbStarfieldReverseEngineeringIncomplete or lChild.ContainsUnsafeReflection) then begin
+       lChild.ContainsUnsafeReflection then begin
       Result := wbReflectionCopyComponent(lChild);
       if Result <> '' then
         Exit;
     end;
   end;
-end;
-
-// This exception is scoped to a daemon-owned override copy. Only native CELL
-// probe streams that the walker completely understands, without any FormID
-// slots, are admitted when the general Starfield RE gate is still active.
-function wbIsVerifiedProbeOverride(const AElement: IwbElement; const ATarget: IwbFile): Boolean;
-
-  function Verify(const E: IwbElement): Boolean;
-  var
-    lSub: IwbRecord;
-    lContainer: IwbContainerElementRef;
-    lData: IwbDataContainer;
-    lParent: IwbElement;
-    lSlots: TwbReflectionFormIDSlots;
-    lReason: string;
-    lFound: Boolean;
-  begin
-    if not Assigned(E) then
-      Exit(False);
-    lSub := E.ContainingSubRecord;
-    if Assigned(lSub) and (lSub.Signature = 'REFL') and Supports(lSub, IwbDataContainer, lData) then begin
-      lParent := lSub.Container;
-      while Assigned(lParent) and not Supports(lParent, IwbMainRecord) do begin
-        if lParent.Summary = 'ReflectionProbes_Component' then
-          Exit((wbReflectionCollectFormIDSlots(lData.DataBasePtr, lData.DataEndPtr,
-            lSub, rpmInline, lSlots, lReason) = rdsComplete) and (Length(lSlots) = 0));
-        lParent := lParent.Container;
-      end;
-      Exit(False);
-    end;
-    if not Supports(E, IwbContainerElementRef, lContainer) then
-      Exit(False);
-    lFound := False;
-    for var i := 0 to Pred(lContainer.ElementCount) do begin
-      var lChild := lContainer.Elements[i];
-      if Assigned(lChild) and lChild.ContainsReflection then begin
-        lFound := True;
-        if not Verify(lChild) then
-          Exit(False);
-      end;
-    end;
-    Result := lFound;
-  end;
-
-var
-  lRecord: IwbMainRecord;
-begin
-  Result := False;
-  if not Assigned(wbActiveCopyRefusal) or not wbActiveCopyRefusal.IsOverride or
-     not Assigned(ATarget) or not wbActiveCopyRefusal.FileRef.Equals(ATarget) then
-    Exit;
-  lRecord := AElement.GetContainingMainRecord;
-  if Assigned(lRecord) and (lRecord.Signature = 'CELL') then
-    Result := Verify(AElement);
 end;
 
 function wbCopyElementToRecord(const aSource: IwbElement; aMainRecord: IwbMainRecord; aAsNew, aDeepCopy: Boolean): IwbElement;
@@ -17305,8 +17259,8 @@ var
         Exit;
 
       if aElement.ContainsReflection
-        and (wbStarfieldReverseEngineeringIncomplete or aElement.ContainsUnsafeReflection)
-        and not wbIsVerifiedProbeOverride(aElement, _File) then begin
+        and aElement.ContainsUnsafeReflection
+        then begin
         var lSourceName := aElement.FullPath;
         var lTargetName := GetFullPath;
         var lReason := 'Source contains Reflection and can not be copied';
@@ -19287,7 +19241,7 @@ begin
   try
     try
       if Assigned(aElement) and aElement.ContainsReflection
-        and (wbStarfieldReverseEngineeringIncomplete or aElement.ContainsUnsafeReflection) then
+        and aElement.ContainsUnsafeReflection then
         if not Supports(aElement, IwbMainRecord) or Supports(Self, IwbMainRecord) then
           raise Exception.Create(aElement.Name + ' contains Reflection and can not be assigned');
 
@@ -19419,7 +19373,7 @@ begin
   try
   {$ENDIF}
     if Assigned(aElement) and aElement.ContainsReflection
-      and (wbStarfieldReverseEngineeringIncomplete or aElement.ContainsUnsafeReflection) then
+      and aElement.ContainsUnsafeReflection then
       if not Supports(aElement, IwbMainRecord) or Supports(Self, IwbMainRecord) then
         Exit(False);
 

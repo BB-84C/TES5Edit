@@ -888,6 +888,26 @@ records return an explicitly empty `parents: []` when requested. If
 - `ordering: "nearest-first"`
 - `relationKey: "parents"`
 
+## 0.44 — Copy Reflection streams that fully decode, with FormID remap
+
+Starfield reflection streams are now admitted to `records.copy_into` when the
+wire walker reports a complete decode, which also locates every embedded FormID
+slot so the copy can rebase them for the target's master list. A stream that
+keeps any undecoded or unsupported branch is still refused with
+`Source contains Reflection and can not be copied`, and the 0.43.1 diagnostic
+still names the blocking record and component. Zero slots is a complete decode:
+every byte is copied verbatim, so a probe-only CELL (for example New Atlantis
+`00012531`) round-trips byte-identically.
+
+- `supports.starfieldReflectionCopy` reports the capability. It says the daemon
+  will copy fully decoded streams; it does not certify that an arbitrary editor
+  produces a stream the walker can decode.
+- Verification duty stays with the caller: compare the copied override against
+  its master (`records.diff_against_master`) and treat any element difference as
+  a failure, exactly as for other large records.
+- `dfInternalEditOnly` is unchanged: reflection streams remain non-assignable
+  outside an internal edit, so ordinary GUI editing keeps its old restriction.
+
 ## 0.43.1 — Identify Reflection-blocked copy ancestors
 
 When `records.copy_into` cannot create a required ancestor because xEdit's

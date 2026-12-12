@@ -5999,7 +5999,6 @@ begin
       wbReflectionPayload('Trailing Reflection Chunks', rpmInline)
     ]).IncludeFlag(dfCanContainFormID)
       .IncludeFlag(dfCanContainReflection)
-      .IncludeFlag(dfDontAssign, wbStarfieldReverseEngineeringIncomplete)
       .IncludeFlag(dfInternalEditOnly, wbStarfieldReverseEngineeringIncomplete)
       .IncludeFlag(dfIsReflection)
       .IncludeFlag(dfNoReport);
@@ -6014,7 +6013,6 @@ begin
       wbReflectionPayload('Trailing Reflection Chunks', rpmInline)
     ]).IncludeFlag(dfCanContainFormID)
       .IncludeFlag(dfCanContainReflection)
-      .IncludeFlag(dfDontAssign, wbStarfieldReverseEngineeringIncomplete)
       .IncludeFlag(dfInternalEditOnly, wbStarfieldReverseEngineeringIncomplete)
       .IncludeFlag(dfIsReflection)
       .IncludeFlag(dfNoReport);
@@ -6040,7 +6038,6 @@ begin
         wbReflectionPayload('Inline Reflection Data', rpmInline)
       ]).IncludeFlag(dfCanContainFormID)
         .IncludeFlag(dfCanContainReflection)
-        .IncludeFlag(dfDontAssign, wbStarfieldReverseEngineeringIncomplete)
         .IncludeFlag(dfInternalEditOnly, wbStarfieldReverseEngineeringIncomplete)
         .IncludeFlag(dfIsReflection)
         .IncludeFlag(dfNoReport);
