@@ -888,6 +888,18 @@ records return an explicitly empty `parents: []` when requested. If
 - `ordering: "nearest-first"`
 - `relationKey: "parents"`
 
+## 0.43.1 — Identify Reflection-blocked copy ancestors
+
+When `records.copy_into` cannot create a required ancestor because xEdit's
+native Reflection copy guard rejected it, `mutation_not_allowed` identifies
+the actual record (`file`, eight-digit FormID and signature), component when
+known, and the native reason. Example: copying New Atlantis `REFR:0011C0B3`
+can require `Starfield.esm:00012531 [CELL]`, which contains
+`ReflectionProbes_Component`. This changes diagnostics, not copy eligibility.
+The same FormID alone does not establish fidelity: record assignment can omit
+protected members, and embedded FormIDs in Reflection payloads have file-local
+master encodings. Do not infer a safe override or bypass the existing guard.
+
 ## 0.43 — Large exterior reads and valid exponent notation
 
 `cell.references` accelerates exterior queries by visiting only matching

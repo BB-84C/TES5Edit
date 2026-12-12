@@ -1224,7 +1224,7 @@ var
   lCopiedContainer: IwbContainerElementRef;
   lSourceMember: IwbElement;
   lAssignedMember: IwbElement;
-  lBodyFailureDetail: string;
+  lBodyFailureDetail, lNativeRefusal: string;
   lBodyResolvedSignatures: string;
   lBodyUnresolvedSignatures: string;
   lSourceRecordDef: IwbRecordDef;
@@ -1344,7 +1344,7 @@ begin
         // out) and then add the child group into that same override. The order is load
         // bearing: a main-record Assign releases the target's elements, so a child-group
         // copy that ran first would be dropped again.
-        lCopiedElement := wbCopyElementToFile(
+        lCopiedElement := wbCopyElementToFileWithRefusal(
           lSourceRecord,
           lTargetFile,
           False,
@@ -1353,11 +1353,13 @@ begin
           '',
           lEditorIDPrefix,
           lEditorIDSuffix,
-          lOverwrite
+          lOverwrite, lNativeRefusal
         );
+        if not Assigned(lCopiedElement) and (lNativeRefusal <> '') then
+          raise xeAutomationMutationNotAllowed(lNativeRefusal);
         lCopiedRecord := xeAutomationIdentifyCopiedMainRecord(lCopiedElement, lSourceRecord, lSourceRecord, lTargetFile, False);
         if Assigned(lSourceRecord.ChildGroup) then begin
-          lCopiedElement := wbCopyElementToFile(
+          lCopiedElement := wbCopyElementToFileWithRefusal(
             lSourceRecord.ChildGroup,
             lTargetFile,
             False,
@@ -1366,8 +1368,10 @@ begin
             '',
             lEditorIDPrefix,
             lEditorIDSuffix,
-            lOverwrite
+            lOverwrite, lNativeRefusal
           );
+          if not Assigned(lCopiedElement) and (lNativeRefusal <> '') then
+            raise xeAutomationMutationNotAllowed(lNativeRefusal);
           lCopiedRecord := xeAutomationIdentifyCopiedMainRecord(lCopiedElement, lSourceRecord.ChildGroup, lSourceRecord, lTargetFile, False);
         end;
         // A record-level Assign cannot materialize every member shape. TES5 WRLD MHDT is a
@@ -1440,7 +1444,7 @@ begin
             end;
         end;
       end else begin
-        lCopiedElement := wbCopyElementToFile(
+        lCopiedElement := wbCopyElementToFileWithRefusal(
           lCopySource,
           lTargetFile,
           lAsNew,
@@ -1449,8 +1453,10 @@ begin
           '',
           lEditorIDPrefix,
           lEditorIDSuffix,
-          lOverwrite
+          lOverwrite, lNativeRefusal
         );
+        if not Assigned(lCopiedElement) and (lNativeRefusal <> '') then
+          raise xeAutomationMutationNotAllowed(lNativeRefusal);
         lCopiedRecord := xeAutomationIdentifyCopiedMainRecord(lCopiedElement, lCopySource, lSourceRecord, lTargetFile, lAsNew);
       end;
     except
