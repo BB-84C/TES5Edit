@@ -480,6 +480,14 @@ LAND payload. Omission and `false` preserve the 0.39 response.
 shared LTEX and GRAS tables on TES5/SSE and FO4. Omission and `false` preserve
 the 0.40 result bytes. No new sampling behavior is implied.
 
+## 0.42 — Starfield water and WRLD large references
+
+`includeWater:true` is now supported on Starfield. The common CELL water
+shape is accompanied by the sparse authored WRLD data in
+`worldspace.water.starfield`; omission or `false` retains the 0.41 result.
+`world.large_references` is a new paged read command and does not change
+existing commands.
+
 ## What stays additive
 
 - New fields under `supports.*` subtrees.

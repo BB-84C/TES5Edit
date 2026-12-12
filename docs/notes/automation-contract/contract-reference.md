@@ -888,6 +888,39 @@ records return an explicitly empty `parents: []` when requested. If
 - `ordering: "nearest-first"`
 - `relationKey: "parents"`
 
+## 0.42 — Starfield water and authored WRLD large references
+
+On Starfield, `terrain.land_layers` and `cell.references` opt in with
+`includeWater:true`, as on TES5/FO4. CELL `water` retains physical XCLW,
+`Has Water`/`No LOD Water`, XCWT, and separate WRLD default and LOD heights.
+Starfield values are native meters. When a WRLD is known, the result contains
+one `worldspace.water.starfield` object with `sourceFile`, `unit: "meters"`,
+optional WRLD NAM2 `waterType`, and `rows: [{ordinal, grid: [x,y], height}]`.
+`rows` are the complete sparse authored WRLD XCLW/WHGT pairs in array order,
+including coordinates without LAND or CELL. Duplicate coordinates, mismatched
+array counts, and invalid WHGT fail explicitly. This does not replace CELL
+XCLW or predict runtime water height. Without the opt-in, existing results are
+unchanged. `supports.cellWaterMetadata` now includes Starfield.
+
+`world.large_references {file, formId, grid?, offset?, limit?}` returns authored
+RNAM rows for a WRLD in TES5/SSE, Fallout 4 or Starfield. `grid` is optional
+`[x,y]` or inclusive `[minX,minY,maxX,maxY]` of **coverage** cells, not source
+cells. The page (`offset` 0 by default, `limit` 256, max 2000) includes `rows`,
+`total`, `returned` and `hasMore`. Each row is `{coverage:[x,y], source:[x,y],
+ref:{file?,formId}, carrierFile, winner?}`. `ref` points to the originating
+REFR when resolved; `winner` adds the current version and its `deleted` and
+`initiallyDisabled` flags. Unresolved links retain an ID when readable, without
+a fabricated winner. Source and coverage are authored, not inferred from
+position.
+
+The top-level `worldspace` and `winner` identify the originating and winning
+WRLD. `carriers` lists physical non-deleted WRLD versions with RNAM and their
+bucket count and number of matching rows. `mergePolicy: "authored-rows-by-load-order"`
+retains rows from all these carriers, even duplicates, in load order and native
+record order. A WRLD override that omits RNAM does not suppress earlier carriers.
+This is record data only; it does not apply engine or xEdit LOD eligibility
+filters. Capability: `supports.worldLargeReferences`.
+
 ## 0.41 — opt-in authored terrain grass metadata
 
 `terrain.land_layers {includeGrass:true}` adds `texture.canonicalFormId` to each

@@ -915,6 +915,8 @@ begin
     Result.O['worldspace'].S['formId'] := lWorld.LoadOrderFormID.ToString(False);
     if Trim(lWorld.EditorID) <> '' then
       Result.O['worldspace'].S['editorId'] := lWorld.EditorID;
+    if lIncludeWater and (wbGameMode = gmSF1) then
+      xeCellWriteStarfieldWorldWater(Result.O['worldspace'], lWorld, True);
     with Result.O['gridRange'] do begin
       A['min'].Add(lMinX);
       A['min'].Add(lMinY);

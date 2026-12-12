@@ -25,6 +25,8 @@ function xeCellGridCoord(const ACell: IwbMainRecord; var AX, AY: Integer): Boole
 procedure xeCellCollectWinningGridRange(const AWorld: IwbMainRecord; const AMin, AMax: TwbGridCell;
   var AList: TDynMainRecords);
 procedure xeCellRequireWaterSupport;
+procedure xeCellWriteStarfieldWorldWater(const ATarget: TJsonObject; const AWorld: IwbMainRecord;
+  const AWinning: Boolean);
 procedure xeCellWriteWater(const ATarget: TJsonObject; const ACell, AWorld: IwbMainRecord;
   const AWinning: Boolean);
 
@@ -671,13 +673,33 @@ end;
 
 procedure xeCellRequireWaterSupport;
 begin
-  if not (wbGameMode in [gmTES5, gmSSE, gmFO4]) then
+  if not (wbGameMode in [gmTES5, gmSSE, gmFO4, gmSF1]) then
     raise ExeAutomationError.Create(xeAutomationErrorUnsupportedGameMode,
-      'Water metadata is supported for TES5 and Fallout 4');
+      'Water metadata is supported for TES5, Fallout 4 and Starfield');
+end;
+
+function xeCellWriteFiniteWaterValue(const ATarget: TJsonObject; const AKey: string;
+  const AValue: Double): Boolean;
+var
+  lText: string;
+begin
+  Result := False;
+  if IsNan(AValue) or IsInfinite(AValue) then
+    Exit;
+  // The JSON encoder appends .0 to dotless scientific notation. Keep the authored
+  // number when it is safely encodable, or use the exact integral value if possible.
+  lText := FloatToStrF(AValue, ffGeneral, 15, 0, TFormatSettings.Invariant);
+  if (Pos('E', UpperCase(lText)) = 0) or (Pos('.', lText) <> 0) then
+    ATarget.F[AKey] := AValue
+  else if (Abs(AValue) < 9e18) and (Frac(AValue) = 0) then
+    ATarget.L[AKey] := Trunc(AValue)
+  else
+    Exit;
+  Result := True;
 end;
 
 function xeCellReadWaterHeight(const AElement: IwbElement; const ATarget: TJsonObject;
-  const AValueKey: string): string;
+  const AValueKey: string; const AExact: Boolean = False): string;
 var
   lSnapshot: TwbLeafPayloadSnapshot;
   lReason: string;
@@ -698,14 +720,123 @@ begin
   if (lBits and $7F800000) = $7F800000 then
     Exit; // Non-finite payload: no usable height.
   Move(lBits, lHeight, SizeOf(lHeight));
-  ATarget.F[AValueKey] := xeCellSafeFloat(lHeight);
+  if AExact then begin
+    if not xeCellWriteFiniteWaterValue(ATarget, AValueKey, lHeight) then
+      Exit;
+  end else
+    ATarget.F[AValueKey] := xeCellSafeFloat(lHeight);
   Result := 'explicit';
+end;
+
+function xeCellWorldAncestor(const ACell: IwbMainRecord): IwbMainRecord;
+var
+  lAncestor: IwbMainRecord;
+begin
+  Result := nil;
+  for lAncestor in xeAutomationCollectAncestorChain(ACell, 16) do
+    if lAncestor.Signature = WRLD then
+      Exit(lAncestor);
+end;
+
+function xeCellReadCoord(const AValue: IwbElement; const ADescription: string): Integer;
+var
+  lValue: Variant;
+begin
+  if not Assigned(AValue) then
+    raise xeAutomationInvalidTarget('Missing ' + ADescription);
+  lValue := AValue.NativeValue;
+  if not VarIsOrdinal(lValue) or (Int64(lValue) < Low(SmallInt)) or
+     (Int64(lValue) > High(SmallInt)) then
+    raise xeAutomationInvalidTarget('Invalid ' + ADescription);
+  Result := Integer(lValue);
+end;
+
+function xeCellCanonicalLink(const AElement: IwbElement; out ARecord: IwbMainRecord): string;
+var
+  lValue: Variant;
+  lID: TwbFormID;
+begin
+  Result := '';
+  ARecord := xeCellResolveFormElement(AElement);
+  if Assigned(ARecord) then
+    Exit(ARecord.LoadOrderFormID.ToString(False));
+  if not Assigned(AElement) then
+    Exit;
+  lValue := AElement.NativeValue;
+  if not VarIsOrdinal(lValue) then
+    Exit;
+  lID := TwbFormID.FromCardinal(Cardinal(lValue));
+  if lID.IsNull then
+    Exit;
+  lID := AElement._File.FileFormIDtoLoadOrderFormID(lID, AElement.MastersUpdated);
+  if not lID.IsNull then
+    Result := lID.ToString(False);
+end;
+
+procedure xeCellWriteStarfieldWorldWater(const ATarget: TJsonObject; const AWorld: IwbMainRecord;
+  const AWinning: Boolean);
+var
+  lWorld, lType: IwbMainRecord;
+  lLocations, lHeights: IwbContainerElementRef;
+  lRows: TJsonArray;
+  lData, lRow: TJsonObject;
+  lSeen: TDictionary<Cardinal, Byte>;
+  lKey: Cardinal;
+  lTypeID: string;
+  lValue: Variant;
+  lX, lY, lLocationCount, lHeightCount, i: Integer;
+begin
+  lWorld := AWorld;
+  if AWinning then
+    lWorld := AWorld.MasterOrSelf.HighestOverrideOrSelf[High(Integer)];
+  lData := ATarget.O['water'].O['starfield'];
+  lData.S['sourceFile'] := lWorld._File.FileName;
+  lData.S['unit'] := 'meters';
+  lTypeID := xeCellCanonicalLink(lWorld.ElementBySignature[NAM2], lType);
+  if lTypeID <> '' then
+    lData.S['waterType'] := lTypeID;
+  lRows := lData.A['rows'];
+  lLocations := xeCellContainer(xeCellChildByPath(lWorld, 'Water Height Data\XCLW'));
+  lHeights := xeCellContainer(xeCellChildByPath(lWorld, 'Water Height Data\WHGT'));
+  lLocationCount := 0;
+  lHeightCount := 0;
+  if Assigned(lLocations) then
+    lLocationCount := lLocations.ElementCount;
+  if Assigned(lHeights) then
+    lHeightCount := lHeights.ElementCount;
+  if lLocationCount <> lHeightCount then
+    raise xeAutomationInvalidTarget('Starfield WRLD XCLW/WHGT count mismatch');
+  lSeen := TDictionary<Cardinal, Byte>.Create;
+  try
+    for i := 0 to Pred(lLocationCount) do begin
+      // Use the field names, not the X/Y captions in the rendered element summary.
+      lX := xeCellReadCoord(xeCellChildByPath(lLocations.Elements[i], 'Cell X'), 'Starfield XCLW Cell X');
+      lY := xeCellReadCoord(xeCellChildByPath(lLocations.Elements[i], 'Cell Y'), 'Starfield XCLW Cell Y');
+      lKey := (Cardinal(lX and $FFFF) shl 16) or Cardinal(lY and $FFFF);
+      if lSeen.ContainsKey(lKey) then
+        raise xeAutomationInvalidTarget('Duplicate Starfield WRLD XCLW coordinate');
+      lSeen.Add(lKey, 0);
+      lRow := lRows.AddObject;
+      lRow.I['ordinal'] := i;
+      lRow.A['grid'].Add(lX);
+      lRow.A['grid'].Add(lY);
+      // The stable leaf-payload API deliberately excludes arrays; WHGT's own declaration
+      // is a plain float array (no scaling or presentation units), so use its typed leaf.
+      lValue := lHeights.Elements[i].NativeValue;
+      if not ((VarType(lValue) and varTypeMask) in [varSingle, varDouble]) or
+         (Abs(Double(lValue)) >= MaxSingle) or
+         not xeCellWriteFiniteWaterValue(lRow, 'height', Double(lValue)) then
+        raise xeAutomationInvalidTarget('Invalid Starfield WRLD WHGT height');
+    end;
+  finally
+    lSeen.Free;
+  end;
 end;
 
 procedure xeCellWriteWater(const ATarget: TJsonObject; const ACell, AWorld: IwbMainRecord;
   const AWinning: Boolean);
 var
-  lCell, lWorld, lAncestor: IwbMainRecord;
+  lCell, lWorld: IwbMainRecord;
   lType: IwbElement;
   lTypeID: TwbFormID;
   lHeight, lWorldDefault, lLodHeight: TJsonObject;
@@ -715,12 +846,11 @@ begin
   lWorld := AWorld;
   if AWinning then
     lCell := lCell.MasterOrSelf.HighestOverrideOrSelf[High(Integer)];
-  if not Assigned(lWorld) then
-    for lAncestor in xeAutomationCollectAncestorChain(lCell, 16) do
-      if lAncestor.Signature = 'WRLD' then begin
-        lWorld := lAncestor;
-        Break;
-      end;
+  if not Assigned(lWorld) then begin
+    lWorld := xeCellWorldAncestor(lCell);
+    if (wbGameMode = gmSF1) and not Assigned(lWorld) then
+      lWorld := xeCellWorldAncestor(ACell);
+  end;
   if AWinning and Assigned(lWorld) then
     lWorld := lWorld.MasterOrSelf.HighestOverrideOrSelf[High(Integer)];
 
@@ -728,7 +858,9 @@ begin
   ATarget.B['has'] := (lFlags and $02) <> 0;
   ATarget.B['noLodWater'] := (lFlags and $08) <> 0;
   lHeight := ATarget.O['height'];
-  lHeight.S['state'] := xeCellReadWaterHeight(lCell.ElementBySignature[XCLW], lHeight, 'value');
+  lHeight.S['state'] := xeCellReadWaterHeight(lCell.ElementBySignature[XCLW], lHeight, 'value', wbGameMode = gmSF1);
+  if wbGameMode = gmSF1 then
+    ATarget.S['unit'] := 'meters';
   lWorldDefault := ATarget.O['worldDefault'];
   lWorldDefault.S['source'] := 'WRLD DNAM';
   lLodHeight := ATarget.O['lodHeight'];
@@ -1027,6 +1159,15 @@ begin
       if AArgs.Contains('grid') then
         lWaterWorld := lRecord;
       xeCellWriteWater(Result.O['cell'].O['water'], lCell, lWaterWorld, lWinning);
+      if wbGameMode = gmSF1 then begin
+        if not Assigned(lWaterWorld) then
+          lWaterWorld := xeCellWorldAncestor(lCell);
+        if Assigned(lWaterWorld) then begin
+          Result.O['worldspace'].S['file'] := lWaterWorld._File.FileName;
+          Result.O['worldspace'].S['formId'] := lWaterWorld.LoadOrderFormID.ToString(False);
+          xeCellWriteStarfieldWorldWater(Result.O['worldspace'], lWaterWorld, lWinning);
+        end;
+      end;
     end;
     if AArgs.Contains('grid') then begin
       Result.O['grid'].A['pair'].Add(lGrid.x);
@@ -1180,9 +1321,162 @@ begin
   end;
 end;
 
+function xeAutomationWorldLargeReferences(const AArgs: TJsonObject): TJsonObject;
+var
+  lFile: IwbFile;
+  lWorld, lMaster: IwbMainRecord;
+  lMin, lMax: TwbGridCell;
+  lGrid, lRows, lCarriers: TJsonArray;
+  lOffset, lLimit, lTotal, i: Integer;
+
+  function ReadInt(const AName: string; const ADefault, AMin, AMax: Integer): Integer;
+  begin
+    Result := ADefault;
+    if not AArgs.Contains(AName) then
+      Exit;
+    if not (AArgs.Types[AName] in [jdtInt, jdtLong]) or
+       (AArgs.L[AName] < AMin) or (AArgs.L[AName] > AMax) then
+      raise xeAutomationInvalidRequest(Format('world.large_references %s must be %d..%d',
+        [AName, AMin, AMax]));
+    Result := Integer(AArgs.L[AName]);
+  end;
+
+  function Axis(const AIndex: Integer): Integer;
+  begin
+    if not (lGrid.Types[AIndex] in [jdtInt, jdtLong]) or
+       (lGrid.L[AIndex] < Low(SmallInt)) or (lGrid.L[AIndex] > High(SmallInt)) then
+      raise xeAutomationInvalidRequest('world.large_references grid coordinates must be signed 16-bit integers');
+    Result := Integer(lGrid.L[AIndex]);
+  end;
+
+  procedure WriteLocator(const ATarget: TJsonObject; const ARecord: IwbMainRecord);
+  begin
+    ATarget.S['file'] := ARecord._File.FileName;
+    ATarget.S['formId'] := ARecord.LoadOrderFormID.ToString(False);
+  end;
+
+  procedure AppendCarrier(const ACarrier: IwbMainRecord);
+  var
+    lBuckets, lRefs: IwbContainerElementRef;
+    lBucket, lEntry: IwbElement;
+    lRef, lRefWinner: IwbMainRecord;
+    lCarrierInfo, lRow, lRefInfo: TJsonObject;
+    lID: string;
+    j, k, lX, lY, lFromX, lFromY, lBefore: Integer;
+  begin
+    if ACarrier.IsDeleted then
+      Exit;
+    lBuckets := xeCellContainer(xeCellChildByPath(ACarrier, 'Large References'));
+    if not Assigned(lBuckets) or (lBuckets.ElementCount = 0) then
+      Exit;
+    lCarrierInfo := lCarriers.AddObject;
+    WriteLocator(lCarrierInfo, ACarrier);
+    lCarrierInfo.B['esm'] := ACarrier._File.IsESM;
+    lCarrierInfo.I['bucketCount'] := lBuckets.ElementCount;
+    lBefore := lTotal;
+    for j := 0 to Pred(lBuckets.ElementCount) do begin
+      lBucket := lBuckets.Elements[j];
+      lX := xeCellReadCoord(xeCellChildByPath(lBucket, 'X'), 'RNAM coverage X');
+      lY := xeCellReadCoord(xeCellChildByPath(lBucket, 'Y'), 'RNAM coverage Y');
+      if (lX < lMin.x) or (lX > lMax.x) or (lY < lMin.y) or (lY > lMax.y) then
+        Continue;
+      lRefs := xeCellContainer(xeCellChildByPath(lBucket, 'References'));
+      if not Assigned(lRefs) then
+        Continue;
+      for k := 0 to Pred(lRefs.ElementCount) do begin
+        Inc(lTotal);
+        if (lTotal <= lOffset) or (lRows.Count >= lLimit) then
+          Continue;
+        lEntry := lRefs.Elements[k];
+        lFromX := xeCellReadCoord(xeCellChildByPath(lEntry, 'X'), 'RNAM source X');
+        lFromY := xeCellReadCoord(xeCellChildByPath(lEntry, 'Y'), 'RNAM source Y');
+        lRow := lRows.AddObject;
+        lRow.A['coverage'].Add(lX);
+        lRow.A['coverage'].Add(lY);
+        lRow.A['source'].Add(lFromX);
+        lRow.A['source'].Add(lFromY);
+        lRow.S['carrierFile'] := ACarrier._File.FileName;
+        lID := xeCellCanonicalLink(xeCellChildByPath(lEntry, 'Ref'), lRef);
+        lRefInfo := lRow.O['ref'];
+        if lID = '' then
+          lRefInfo.O['formId'] := nil
+        else
+          lRefInfo.S['formId'] := lID;
+        if Assigned(lRef) and (lRef.Signature = REFR) then begin
+          lRef := lRef.MasterOrSelf;
+          lRefInfo.S['file'] := lRef._File.FileName;
+          lRefWinner := lRef.HighestOverrideOrSelf[High(Integer)];
+          WriteLocator(lRow.O['winner'], lRefWinner);
+          lRow.O['winner'].B['deleted'] := lRefWinner.IsDeleted;
+          lRow.O['winner'].B['initiallyDisabled'] := lRefWinner.IsInitiallyDisabled;
+        end;
+      end;
+    end;
+    lCarrierInfo.I['matchingRows'] := lTotal - lBefore;
+  end;
+
+begin
+  xeCellRejectUnknownArgs(AArgs, ['file', 'formId', 'grid', 'offset', 'limit']);
+  if not (wbGameMode in [gmTES5, gmSSE, gmFO4, gmSF1]) then
+    raise ExeAutomationError.Create(xeAutomationErrorUnsupportedGameMode,
+      'Large references are supported for TES5, Fallout 4 and Starfield');
+  lMin.x := Low(SmallInt);
+  lMin.y := Low(SmallInt);
+  lMax.x := High(SmallInt);
+  lMax.y := High(SmallInt);
+  if AArgs.Contains('grid') then begin
+    if AArgs.Types['grid'] <> jdtArray then
+      raise xeAutomationInvalidRequest('world.large_references grid must be [x,y] or [minX,minY,maxX,maxY]');
+    lGrid := AArgs.A['grid'];
+    if not (lGrid.Count in [2, 4]) then
+      raise xeAutomationInvalidRequest('world.large_references grid must be [x,y] or [minX,minY,maxX,maxY]');
+    lMin.x := Axis(0);
+    lMin.y := Axis(1);
+    lMax := lMin;
+    if lGrid.Count = 4 then begin
+      lMax.x := Axis(2);
+      lMax.y := Axis(3);
+    end;
+    if (lMin.x > lMax.x) or (lMin.y > lMax.y) then
+      raise xeAutomationInvalidRequest('world.large_references grid bounds are inverted');
+  end;
+  lOffset := ReadInt('offset', 0, 0, High(Integer));
+  lLimit := ReadInt('limit', 256, 1, 2000);
+  lFile := xeAutomationRequirePluginFile(xeAutomationRequireStringArg(AArgs, 'file'));
+  lWorld := xeAutomationResolveMainRecordInFile(lFile, xeAutomationRequireStringArg(AArgs, 'formId'));
+  if not Assigned(lWorld) or (lWorld.Signature <> WRLD) then
+    raise xeAutomationInvalidRequest('world.large_references requires a WRLD locator');
+  lMaster := lWorld.MasterOrSelf;
+  Result := TJsonObject.Create;
+  try
+    WriteLocator(Result.O['worldspace'], lMaster);
+    lWorld := lMaster.HighestOverrideOrSelf[High(Integer)];
+    WriteLocator(Result.O['winner'], lWorld);
+    Result.O['winner'].B['deleted'] := lWorld.IsDeleted;
+    Result.S['mergePolicy'] := 'authored-rows-by-load-order';
+    lCarriers := Result.A['carriers'];
+    lRows := Result.A['rows'];
+    lTotal := 0;
+    AppendCarrier(lMaster);
+    // RNAM is authored on physical WRLD copies; a winner without RNAM is not a tombstone
+    // for the other carriers. Do not use wbLOD's renderer-specific eligibility filters here.
+    for i := 0 to Pred(lMaster.OverrideCount) do
+      AppendCarrier(lMaster.Overrides[i]);
+    Result.I['offset'] := lOffset;
+    Result.I['limit'] := lLimit;
+    Result.I['total'] := lTotal;
+    Result.I['returned'] := lRows.Count;
+    Result.B['hasMore'] := (Int64(lOffset) + lRows.Count) < lTotal;
+  except
+    Result.Free;
+    raise;
+  end;
+end;
+
 procedure xeAutomationRegisterCellCommands;
 begin
   xeAutomationRegisterCommand('cell.references', xeAutomationCellReferences);
+  xeAutomationRegisterCommand('world.large_references', xeAutomationWorldLargeReferences);
 end;
 
 end.
