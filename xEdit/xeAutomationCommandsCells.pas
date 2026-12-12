@@ -19,6 +19,8 @@ interface
 uses JsonDataObjects, wbInterface;
 
 procedure xeAutomationRegisterCellCommands;
+function xeCellModelPath(const ABase: IwbMainRecord): string;
+function xeCellLogicalModelPath(const AModel: string): string;
 function xeCellGridCoord(const ACell: IwbMainRecord; var AX, AY: Integer): Boolean;
 procedure xeCellCollectWinningGridRange(const AWorld: IwbMainRecord; const AMin, AMax: TwbGridCell;
   var AList: TDynMainRecords);

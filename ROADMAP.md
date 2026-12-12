@@ -1707,6 +1707,14 @@ Impact on later phases:
 - Callers no longer need a follow-up `elements.copy_child_to` for MHDT; `copyRecordBody:true` is enough for a WRLD override. `Large References`/RNAM still stays out by CK rule.
 - The x64 LiteDebug build is the deployed artifact; serve mode suppresses upstream's "you started the 64bit version" prompt, so x64 is safe for SSE automation but a GUI/manual run on SSE would show it.
 
+## Authored terrain grass metadata (contract 0.41, 2026-12-11)
+
+`terrain.land_layers` can opt in to deduplicated winning LTEX/GRAS records and
+canonical layer joins. The daemon reports the model path, DATA, and missing or
+deleted records without sampling placements. Stock Classic and NG Riverwood
+[4,-12] and FO4 Cambridge [-7,-1] validate the joins and DATA against direct
+record reads. The omitted/false result hashes match 0.40 for all three targets.
+
 ## Water metadata for exterior cells (contract 0.40, 2026-12-11)
 
 Opting in to `includeWater` reads authored water flags, XCLW, WRLD default and LOD heights,
