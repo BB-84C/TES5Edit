@@ -72,6 +72,8 @@ procedure wbFileForceClosed;
 function StartsWith(const s, t: string): Boolean;
 
 function wbCopyElementToFile(const aSource: IwbElement; aFile: IwbFile; aAsNew, aDeepCopy: Boolean; const aPrefixRemove, aSuffixRemove, aPrefix, aSuffix: string; aAllowOverwrite: Boolean): IwbElement;
+function wbCopyElementToFileWithRefusal(const aSource: IwbElement; const aFile: IwbFile; aAsNew, aDeepCopy: Boolean;
+  const aPrefixRemove, aSuffixRemove, aPrefix, aSuffix: string; aAllowOverwrite: Boolean; out aRefusal: string): IwbElement;
 function wbCopyElementToRecord(const aSource: IwbElement; aMainRecord: IwbMainRecord; aAsNew, aDeepCopy: Boolean): IwbElement;
 
 function wbFindWinningMainRecordByEditorID(const aSignature: TwbSignature; const aEditorID: string): IwbMainRecord;
@@ -266,6 +268,67 @@ begin
       Result := nil;
   finally
     Dec(wbCopyIsRunning);
+  end;
+end;
+
+type
+  PwbCopyRefusal = ^TwbCopyRefusal;
+  TwbCopyRefusal = record
+    FileRef: IwbFile;
+    Message: string;
+  end;
+
+threadvar
+  wbActiveCopyRefusal: PwbCopyRefusal;
+
+function wbCopyElementToFileWithRefusal(const aSource: IwbElement; const aFile: IwbFile; aAsNew, aDeepCopy: Boolean;
+  const aPrefixRemove, aSuffixRemove, aPrefix, aSuffix: string; aAllowOverwrite: Boolean; out aRefusal: string): IwbElement;
+var
+  lState: TwbCopyRefusal;
+  lPrevious: PwbCopyRefusal;
+begin
+  lState.FileRef := aFile;
+  lPrevious := wbActiveCopyRefusal;
+  wbActiveCopyRefusal := @lState;
+  try
+    Result := wbCopyElementToFile(aSource, aFile, aAsNew, aDeepCopy,
+      aPrefixRemove, aSuffixRemove, aPrefix, aSuffix, aAllowOverwrite);
+    aRefusal := lState.Message;
+  finally
+    wbActiveCopyRefusal := lPrevious;
+  end;
+end;
+
+// On a blocked record, name the component enclosing the stream. Do not inspect
+// unrelated subtrees and do not interpret an undecodable stream as safe.
+function wbReflectionCopyComponent(const AElement: IwbElement): string;
+var
+  lContainer: IwbContainerElementRef;
+  lChild: IwbElement;
+  lComponents: IwbContainerElementRef;
+  lSignature: IwbHasSignature;
+begin
+  Result := '';
+  if not Supports(AElement, IwbContainerElementRef, lContainer) then
+    Exit;
+  // In a component union the type is a physical BFCB child, not necessarily a
+  // path that the generic container resolves by the bare signature.
+  if Supports(lContainer.ElementByName['Base Form Components'], IwbContainerElementRef, lComponents) and
+     (lComponents.ElementCount = 1) and lComponents.ContainsReflection then
+    Exit(lComponents.Elements[0].Summary);
+  for var i := 0 to Pred(lContainer.ElementCount) do begin
+    lChild := lContainer.Elements[i];
+    if Supports(lChild, IwbHasSignature, lSignature) and (lSignature.Signature = 'BFCB') then
+      Exit(lChild.EditValue);
+  end;
+  for var i := 0 to Pred(lContainer.ElementCount) do begin
+    lChild := lContainer.Elements[i];
+    if Assigned(lChild) and lChild.ContainsReflection and
+       (wbStarfieldReverseEngineeringIncomplete or lChild.ContainsUnsafeReflection) then begin
+      Result := wbReflectionCopyComponent(lChild);
+      if Result <> '' then
+        Exit;
+    end;
   end;
 end;
 
@@ -17189,7 +17252,17 @@ var
         and (wbStarfieldReverseEngineeringIncomplete or aElement.ContainsUnsafeReflection) then begin
         var lSourceName := aElement.FullPath;
         var lTargetName := GetFullPath;
-        wbProgress('Error adding [%s] to [%s]: %s', [lSourceName, lTargetName, 'Source contains Reflection and can not be copied']);
+        var lReason := 'Source contains Reflection and can not be copied';
+        if Assigned(wbActiveCopyRefusal) and wbActiveCopyRefusal.FileRef.Equals(_File) and
+           (wbActiveCopyRefusal.Message = '') then begin
+          var lComponent := wbReflectionCopyComponent(aElement);
+          if lComponent = '' then
+            lComponent := 'unnamed Reflection stream';
+          wbActiveCopyRefusal.Message := Format('%s:%s [%s], component %s: %s',
+            [aSource._File.FileName, aSource.LoadOrderFormID.ToString(False), string(aSource.Signature),
+             lComponent, lReason]);
+        end;
+        wbProgress('Error adding [%s] to [%s]: %s', [lSourceName, lTargetName, lReason]);
         Exit;
       end;
     end;
