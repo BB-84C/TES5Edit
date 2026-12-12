@@ -55,7 +55,7 @@ const
   xeCellRefsMaxGroupDepth = 6;
 
 type
-  TxeCellRefList = TDynMainRecords;
+  TxeCellRefList = TList<IwbMainRecord>;
   TxeCellList = TDynMainRecords;
 
 // Reject arguments the command does not understand instead of silently ignoring them: a typo in
@@ -606,8 +606,19 @@ begin
   Result := True;
 end;
 
+function xeCellGridGroupIntersects(const ALabel: Cardinal; const AWidth: Integer;
+  const AMin, AMax: TwbGridCell): Boolean;
+var
+  lX, lY: Integer;
+begin
+  lX := Integer(SmallInt(Word(ALabel shr 16))) * AWidth;
+  lY := Integer(SmallInt(Word(ALabel))) * AWidth;
+  Result := (lX <= AMax.x) and (lX + AWidth - 1 >= AMin.x) and
+            (lY <= AMax.y) and (lY + AWidth - 1 >= AMin.y);
+end;
+
 procedure xeCellCollectGridCells(const AGroup: IwbGroupRecord; const ADepth: Integer;
-  const AMin, AMax: TwbGridCell; var AList: TxeCellList);
+  const AMin, AMax: TwbGridCell; const APruneGrid: Boolean; var AList: TxeCellList);
 var
   i, lX, lY: Integer;
   lElement: IwbElement;
@@ -621,7 +632,20 @@ begin
     if not Assigned(lElement) then
       Continue;
     if Supports(lElement, IwbGroupRecord, lSubGroup) then begin
-      xeCellCollectGridCells(lSubGroup, ADepth + 1, AMin, AMax, AList);
+      // Keep direct WRLD-level CELLs (including FO4's persistent [0,0]) in the
+      // original scan order. Exterior blocks/sub-blocks have signed XY labels.
+      if APruneGrid then begin
+        if (lSubGroup.GroupType = 4) and
+           not xeCellGridGroupIntersects(lSubGroup.GroupLabel, 32, AMin, AMax) then
+          Continue;
+        if (lSubGroup.GroupType = 5) and
+           not xeCellGridGroupIntersects(lSubGroup.GroupLabel, 8, AMin, AMax) then
+          Continue;
+      end;
+      // CELL child groups contain placed records, not new exterior CELLs.
+      if lSubGroup.GroupType in [6, 8, 9, 10] then
+        Continue;
+      xeCellCollectGridCells(lSubGroup, ADepth + 1, AMin, AMax, APruneGrid, AList);
       Continue;
     end;
     if not Supports(lElement, IwbMainRecord, lRecord) then
@@ -657,7 +681,8 @@ begin
       else
         lVersion := lWorld.Overrides[i];
       lCandidates := nil;
-      xeCellCollectGridCells(lVersion.ChildGroup, 0, AMin, AMax, lCandidates);
+      // An in-memory XCLC edit need not yet match the saved group label.
+      xeCellCollectGridCells(lVersion.ChildGroup, 0, AMin, AMax, not lVersion._File.Modified, lCandidates);
       for lCell in lCandidates do begin
         lID := lCell.LoadOrderFormID.ToCardinal;
         if lSeen.ContainsKey(lID) then
@@ -901,7 +926,7 @@ end;
 
 procedure xeCellCollectGroup(const AGroup: IwbGroupRecord; ADepth: Integer;
   const AMaxRefs: Integer; const ACell: IwbMainRecord; const ASeen: TDictionary<Cardinal, Byte>;
-  var AList: TxeCellRefList; var AScanned: Integer; var ATruncated: Boolean);
+  const AList: TxeCellRefList; var AScanned: Integer; var ATruncated: Boolean);
 var
   i: Integer;
   lElement: IwbElement;
@@ -946,7 +971,7 @@ begin
       lRecord := lWinner;
       ASeen.Add(lID, 0);
     end;
-    if Length(AList) >= AMaxRefs then begin
+    if AList.Count >= AMaxRefs then begin
       ATruncated := True;
       Exit;
     end;
@@ -1054,7 +1079,7 @@ begin
     if lWinning then
       xeCellCollectWinningGridRange(lRecord, lGrid, lGrid, lCells);
     if Length(lCells) = 0 then
-      xeCellCollectGridCells(lRecord.ChildGroup, 0, lGrid, lGrid, lCells);
+      xeCellCollectGridCells(lRecord.ChildGroup, 0, lGrid, lGrid, False, lCells);
     if Length(lCells) = 0 then begin
       // Fall back to the block-tree lookup for worldspaces whose cells carry no readable XCLC.
       lCell := lRecord.ChildByGridCell[lGrid];
@@ -1078,12 +1103,11 @@ begin
 
   lOffset := 0;
   if AArgs.Contains('offset') then begin
-    if not (AArgs.Types['offset'] in [jdtInt, jdtLong]) then
-      raise xeAutomationInvalidRequest('Automation cell.references offset must be an integer');
+    if not (AArgs.Types['offset'] in [jdtInt, jdtLong]) or
+       (AArgs.L['offset'] < 0) or (AArgs.L['offset'] > High(Integer)) then
+      raise xeAutomationInvalidRequest('Automation cell.references offset must be a non-negative 32-bit integer');
     lOffset := Integer(AArgs.L['offset']);
   end;
-  if lOffset < 0 then
-    raise xeAutomationInvalidRequest('Automation cell.references offset must not be negative');
 
   lLimit := xeCellRefsDefaultLimit;
   if AArgs.Contains('limit') then begin
@@ -1105,7 +1129,8 @@ begin
     raise xeAutomationInvalidRequest(Format(
       'Automation cell.references maxRefs must be 1..%d', [xeCellRefsMaxMaxRefs]));
 
-  SetLength(lRefs, 0);
+  lRefs := TxeCellRefList.Create;
+  try
   SetLength(lPerCellCounts, Length(lCells));
   SetLength(lRefCellIndex, lMaxRefs);
   lScanned := 0;
@@ -1115,7 +1140,7 @@ begin
     lSeen := TDictionary<Cardinal, Byte>.Create;
   try
     for lCellIndex := 0 to Pred(Length(lCells)) do begin
-      lCellStart := Length(lRefs);
+      lCellStart := lRefs.Count;
       if lWinning then begin
         lOrigin := lCells[lCellIndex].MasterOrSelf;
         for lVersionIndex := -1 to Pred(lOrigin.OverrideCount) do begin
@@ -1131,8 +1156,8 @@ begin
       end else
         xeCellCollectGroup(lCells[lCellIndex].ChildGroup, 0, lMaxRefs, lCells[lCellIndex], nil,
           lRefs, lScanned, lTruncated);
-      lPerCellCounts[lCellIndex] := Length(lRefs) - lCellStart;
-      for i := lCellStart to Pred(Length(lRefs)) do
+      lPerCellCounts[lCellIndex] := lRefs.Count - lCellStart;
+      for i := lCellStart to Pred(lRefs.Count) do
         lRefCellIndex[i] := lCellIndex;
       if lTruncated then
         Break;
@@ -1196,15 +1221,15 @@ begin
     if lIncludeLightRadius and (Length(lCells) > 0) then
       xeCellWriteCellLighting(lCells[0], Result);
     Result.I['scannedElements'] := lScanned;
-    Result.I['total'] := Length(lRefs);
+    Result.I['total'] := lRefs.Count;
     Result.I['offset'] := lOffset;
     Result.I['limit'] := lLimit;
     Result.B['collectionTruncated'] := lTruncated;
 
     lRefsArray := Result.A['references'];
-    lTotal := Length(lRefs);
+    lTotal := lRefs.Count;
     lLast := lTotal - 1;
-    if lOffset + lLimit - 1 < lLast then
+    if (lOffset < lTotal) and (lLimit < lTotal - lOffset) then
       lLast := lOffset + lLimit - 1;
     for i := lOffset to lLast do begin
       lRefObject := lRefsArray.AddObject;
@@ -1314,10 +1339,13 @@ begin
 
     Result.I['returned'] := lRefsArray.Count;
     Result.B['truncated'] := (lOffset + lRefsArray.Count) < lTotal;
-    Result.B['hasMore'] := (lOffset + lRefsArray.Count) < lTotal;
+    Result.B['hasMore'] := (Int64(lOffset) + lRefsArray.Count) < lTotal;
   except
     Result.Free;
     raise;
+  end;
+  finally
+    lRefs.Free;
   end;
 end;
 

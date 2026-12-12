@@ -31,6 +31,60 @@ uses
   xeAutomationTypes,
   xeAutomationTransportPipe;
 
+function xeAutomationSerializeResponse(const AResponse: TJsonObject): string;
+var
+  i, j, lStart, lWrite, lLength: Integer;
+  lQuoted, lEscape: Boolean;
+begin
+  Result := AResponse.ToJSON(True);
+  // JsonDataObjects' DoubleToText appends .0 after a dotless exponent (4E-6.0).
+  // Keep the library's escaping and ordinary number spellings; repair only the
+  // illegal suffix outside strings. Scientific notation already denotes a float.
+  if Pos('E', Result) = 0 then
+    Exit;
+  lQuoted := False;
+  lEscape := False;
+  lWrite := 0;
+  lStart := 1;
+  lLength := Length(Result);
+  i := 1;
+  while i < lLength do begin
+    if lQuoted then begin
+      if lEscape then
+        lEscape := False
+      else if Result[i] = '\' then
+        lEscape := True
+      else if Result[i] = '"' then
+        lQuoted := False;
+    end else if Result[i] = '"' then
+      lQuoted := True
+    else if (Result[i] = 'E') and (i > 1) and CharInSet(Result[i - 1], ['0'..'9']) then begin
+      j := i + 1;
+      if CharInSet(Result[j], ['+', '-']) then
+        Inc(j);
+      if (j <= lLength) and CharInSet(Result[j], ['0'..'9']) then begin
+        repeat
+          Inc(j);
+        until (j > lLength) or not CharInSet(Result[j], ['0'..'9']);
+        if (j + 2 <= lLength) and (Result[j] = '.') and (Result[j + 1] = '0') and
+           CharInSet(Result[j + 2], [',', '}', ']']) then begin
+          if lWrite = 0 then
+            UniqueString(Result);
+          Move(Result[lStart], Result[lWrite + 1], (j - lStart) * SizeOf(Char));
+          Inc(lWrite, j - lStart);
+          lStart := j + 2;
+          i := lStart - 1;
+        end;
+      end;
+    end;
+    Inc(i);
+  end;
+  if lWrite <> 0 then begin
+    Move(Result[lStart], Result[lWrite + 1], (lLength + 1 - lStart) * SizeOf(Char));
+    SetLength(Result, lWrite + lLength + 1 - lStart);
+  end;
+end;
+
 procedure xeAutomationWriteCliResponseText(const aResponsePath, aResponseText: string);
 begin
   TFile.WriteAllText(aResponsePath, aResponseText, TEncoding.UTF8);
@@ -342,7 +396,7 @@ begin
     // legacy clients continue to receive the exact original envelope shape.
     if Assigned(aDetails) then
       lResponse.O['error'].O['details'].Assign(aDetails);
-    Result := lResponse.ToJSON(True);
+    Result := xeAutomationSerializeResponse(lResponse);
   finally
     lResponse.Free;
   end;
@@ -506,7 +560,7 @@ begin
     lResponse.O['result'] := lResult;
     lResult := nil;
     aSucceeded := True;
-    Result := lResponse.ToJSON(True);
+    Result := xeAutomationSerializeResponse(lResponse);
   except
     on E: ExeAutomationError do begin
       aSucceeded := False;
