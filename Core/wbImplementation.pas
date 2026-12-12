@@ -276,6 +276,7 @@ type
   TwbCopyRefusal = record
     FileRef: IwbFile;
     Message: string;
+    IsOverride: Boolean;
   end;
 
 threadvar
@@ -288,6 +289,7 @@ var
   lPrevious: PwbCopyRefusal;
 begin
   lState.FileRef := aFile;
+  lState.IsOverride := not aAsNew;
   lPrevious := wbActiveCopyRefusal;
   wbActiveCopyRefusal := @lState;
   try
@@ -330,6 +332,60 @@ begin
         Exit;
     end;
   end;
+end;
+
+// This exception is scoped to a daemon-owned override copy. Only native CELL
+// probe streams that the walker completely understands, without any FormID
+// slots, are admitted when the general Starfield RE gate is still active.
+function wbIsVerifiedProbeOverride(const AElement: IwbElement; const ATarget: IwbFile): Boolean;
+
+  function Verify(const E: IwbElement): Boolean;
+  var
+    lSub: IwbRecord;
+    lContainer: IwbContainerElementRef;
+    lData: IwbDataContainer;
+    lParent: IwbElement;
+    lSlots: TwbReflectionFormIDSlots;
+    lReason: string;
+    lFound: Boolean;
+  begin
+    if not Assigned(E) then
+      Exit(False);
+    lSub := E.ContainingSubRecord;
+    if Assigned(lSub) and (lSub.Signature = 'REFL') and Supports(lSub, IwbDataContainer, lData) then begin
+      lParent := lSub.Container;
+      while Assigned(lParent) and not Supports(lParent, IwbMainRecord) do begin
+        if lParent.Summary = 'ReflectionProbes_Component' then
+          Exit((wbReflectionCollectFormIDSlots(lData.DataBasePtr, lData.DataEndPtr,
+            lSub, rpmInline, lSlots, lReason) = rdsComplete) and (Length(lSlots) = 0));
+        lParent := lParent.Container;
+      end;
+      Exit(False);
+    end;
+    if not Supports(E, IwbContainerElementRef, lContainer) then
+      Exit(False);
+    lFound := False;
+    for var i := 0 to Pred(lContainer.ElementCount) do begin
+      var lChild := lContainer.Elements[i];
+      if Assigned(lChild) and lChild.ContainsReflection then begin
+        lFound := True;
+        if not Verify(lChild) then
+          Exit(False);
+      end;
+    end;
+    Result := lFound;
+  end;
+
+var
+  lRecord: IwbMainRecord;
+begin
+  Result := False;
+  if not Assigned(wbActiveCopyRefusal) or not wbActiveCopyRefusal.IsOverride or
+     not Assigned(ATarget) or not wbActiveCopyRefusal.FileRef.Equals(ATarget) then
+    Exit;
+  lRecord := AElement.GetContainingMainRecord;
+  if Assigned(lRecord) and (lRecord.Signature = 'CELL') then
+    Result := Verify(AElement);
 end;
 
 function wbCopyElementToRecord(const aSource: IwbElement; aMainRecord: IwbMainRecord; aAsNew, aDeepCopy: Boolean): IwbElement;
@@ -17249,7 +17305,8 @@ var
         Exit;
 
       if aElement.ContainsReflection
-        and (wbStarfieldReverseEngineeringIncomplete or aElement.ContainsUnsafeReflection) then begin
+        and (wbStarfieldReverseEngineeringIncomplete or aElement.ContainsUnsafeReflection)
+        and not wbIsVerifiedProbeOverride(aElement, _File) then begin
         var lSourceName := aElement.FullPath;
         var lTargetName := GetFullPath;
         var lReason := 'Source contains Reflection and can not be copied';

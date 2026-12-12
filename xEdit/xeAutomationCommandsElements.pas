@@ -345,6 +345,58 @@ begin
     xeAutomationWriteConflictChildStub(lChildren.AddObject, ARecord, ASnapshot.Children[i]);
 end;
 
+// Private 0.44 research probe; remove before publishing a production contract.
+function xeAutomationReflectionProbeResponse(const AElement: IwbElement): TJsonObject;
+var
+  lBuffer: IwbDataContainer;
+  lSignature: IwbHasSignature;
+  lBase, lEnd: PByte;
+  lCount, i: Integer;
+  lSlot: TwbReflectionFormIDSlot;
+  lSlots: TwbReflectionFormIDSlots;
+  lReason, lHex: string;
+  lRow: TJsonObject;
+  lArray: TJsonArray;
+  lStatus: TwbReflectionDecodeStatus;
+  lRaw: Cardinal;
+  lFileID: TwbFormID;
+const
+  Hex: string = '0123456789ABCDEF';
+begin
+  if not Supports(AElement, IwbHasSignature, lSignature) or (lSignature.Signature <> 'REFL') or
+     not Supports(AElement, IwbDataContainer, lBuffer) then
+    raise xeAutomationInvalidTarget('Reflection probe requires a physical REFL subrecord');
+  lBase := lBuffer.DataBasePtr;
+  lEnd := lBuffer.DataEndPtr;
+  if (lBase = nil) or (NativeUInt(lEnd) < NativeUInt(lBase)) or
+     (NativeUInt(lEnd) - NativeUInt(lBase) > 65536) then
+    raise xeAutomationInvalidTarget('Reflection probe requires a bounded physical stream');
+  lCount := Integer(NativeUInt(lEnd) - NativeUInt(lBase));
+  lStatus := wbReflectionCollectFormIDSlots(lBase, lEnd, AElement, rpmInline, lSlots, lReason);
+  SetLength(lHex, lCount * 2);
+  for i := 0 to Pred(lCount) do begin
+    lHex[i * 2 + 1] := Hex[(PByte(NativeUInt(lBase) + Cardinal(i))^ shr 4) + 1];
+    lHex[i * 2 + 2] := Hex[(PByte(NativeUInt(lBase) + Cardinal(i))^ and $0F) + 1];
+  end;
+  Result := TJsonObject.Create;
+  Result.S['hex'] := lHex;
+  Result.I['byteCount'] := lCount;
+  Result.I['decodeStatus'] := Ord(lStatus);
+  Result.S['reason'] := lReason;
+  lArray := Result.A['slots'];
+  for lSlot in lSlots do begin
+    lRow := lArray.AddObject;
+    lRow.I['offset'] := lSlot.Offset;
+    lRow.S['class'] := lSlot.ClassName;
+    lRow.S['field'] := lSlot.FieldName;
+    lRaw := PCardinal(NativeUInt(lBase) + lSlot.Offset)^;
+    lRow.S['encoded'] := IntToHex(lRaw, 8);
+    lFileID := TwbFormID.FromCardinal(lRaw);
+    if lRaw <> 0 then
+      lRow.S['loadOrder'] := AElement._File.FileFormIDtoLoadOrderFormID(lFileID, AElement.MastersUpdated).ToString(False);
+  end;
+end;
+
 function xeAutomationElementsGet(const AArgs: TJsonObject): TJsonObject;
 var
   lLocator: TxeAutomationLocator;
@@ -357,6 +409,8 @@ begin
   lIncludeValueDetails := xeAutomationReadBooleanArgDefault(AArgs, 'includeValueDetails', False);
   lLocator := xeAutomationParseLocator(AArgs, True, True);
   lElement := xeAutomationRequireElement(lLocator, lRecord);
+  if xeAutomationReadBooleanArgDefault(AArgs, 'includeReflectionProbe', False) then
+    Exit(xeAutomationReflectionProbeResponse(lElement));
   // The opt-in path qualifies/copies BEFORE invoking the legacy summary factory.
   // Omitted/false retains that factory and its exact old response unchanged.
   if lIncludeValueDetails then
