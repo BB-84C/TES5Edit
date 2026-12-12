@@ -888,6 +888,21 @@ records return an explicitly empty `parents: []` when requested. If
 - `ordering: "nearest-first"`
 - `relationKey: "parents"`
 
+## 0.43 — Large exterior reads and valid exponent notation
+
+`cell.references` accelerates exterior queries by visiting only matching
+blocks/sub-blocks in unchanged plugins while keeping direct world-level CELLs.
+It still inspects in-memory modified copies without relying on their group labels
+and preserves pagination, reference order, winning overrides, and light/water
+metadata. `offset` must be a non-negative signed 32-bit integer. Its upper
+bound is checked before conversion and later page arithmetic cannot overflow.
+The default page size and the 2,000-row maximum are unchanged.
+
+Automation replies no longer append `.0` after exponent digits (for example,
+`4E-6.0`). Scientific-notation numbers remain numbers; strings containing the
+same character sequence are unchanged. This applies to both CLI and pipe
+reply envelopes, including echoed correlation values.
+
 ## 0.42 — Starfield water and authored WRLD large references
 
 On Starfield, `terrain.land_layers` and `cell.references` opt in with
