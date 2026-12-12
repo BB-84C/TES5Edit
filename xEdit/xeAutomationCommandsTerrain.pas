@@ -248,8 +248,177 @@ begin
   Result := RoundTo(AValue, -6);
 end;
 
+// The legacy texture.formId is not used as an identity: a FormID payload can be file-local.
+function xeTerrainGrassLink(const AElement: IwbElement; const ASignature: TwbSignature;
+  out ARecord: IwbMainRecord): string;
+var
+  lLinked: IwbMainRecord;
+  lValue: Variant;
+  lID: TwbFormID;
+begin
+  Result := '';
+  ARecord := nil;
+  if not Assigned(AElement) then
+    Exit;
+  try
+    if Supports(AElement.LinksTo, IwbMainRecord, lLinked) then begin
+      Result := lLinked.LoadOrderFormID.ToString(False);
+      if lLinked.Signature = ASignature then
+        ARecord := lLinked.MasterOrSelf.HighestOverrideOrSelf[High(Integer)];
+      Exit;
+    end;
+    lValue := AElement.NativeValue;
+    if not VarIsOrdinal(lValue) then
+      Exit;
+    lID := TwbFormID.FromCardinal(Cardinal(lValue));
+    if not lID.IsNull then begin
+      lID := AElement._File.FileFormIDtoLoadOrderFormID(lID, AElement.MastersUpdated);
+      if not lID.IsNull then
+        Result := lID.ToString(False);
+    end;
+  except
+    // An unresolvable/malformed link remains absent, never coerced to a valid key.
+  end;
+end;
+
+function xeTerrainWriteGrassStatus(const ARow: TJsonObject; const ARecord: IwbMainRecord): Boolean;
+begin
+  Result := False;
+  if not Assigned(ARecord) then begin
+    ARow.S['status'] := 'unresolved';
+    Exit;
+  end;
+  ARow.S['sourceFile'] := ARecord._File.FileName;
+  if ARecord.IsDeleted then
+    ARow.S['status'] := 'deleted'
+  else begin
+    ARow.S['status'] := 'resolved';
+    if ARecord.EditorID <> '' then
+      ARow.S['editorId'] := ARecord.EditorID;
+    Result := True;
+  end;
+end;
+
+procedure xeTerrainWriteGrassRecord(const ARow: TJsonObject; const ARecord: IwbMainRecord);
+const
+  FlagNames: array[0..2] of string = ('Vertex Lighting', 'Uniform Scaling', 'Fit to Slope');
+var
+  lData, lFlags: IwbElement;
+  lModel: string;
+  lRawFlags: Int64;
+  lFlagText: TJsonArray;
+  i: Integer;
+
+  procedure ReadField(const AKey, AName: string; const AInteger: Boolean);
+  var
+    lLeaf: IwbElement;
+    lValue: Variant;
+    lNumber: Double;
+    lText: string;
+  begin
+    ARow.O[AKey] := nil;
+    lLeaf := xeTerrainChildByPath(lData, AName);
+    if not Assigned(lLeaf) then
+      Exit;
+    lValue := lLeaf.NativeValue;
+    if AInteger then begin
+      if VarIsOrdinal(lValue) then
+        ARow.L[AKey] := Int64(lValue);
+    end else if (VarType(lValue) and varTypeMask) in [varSingle, varDouble] then begin
+      lNumber := Double(lValue);
+      if IsNan(lNumber) or IsInfinite(lNumber) then
+        Exit;
+      // The JSON encoder appends .0 to dotless scientific notation. Keep the authored
+      // number when it can be encoded, use an exact integer if possible, otherwise null.
+      lText := FloatToStrF(lNumber, ffGeneral, 15, 0, TFormatSettings.Invariant);
+      if (Pos('E', UpperCase(lText)) = 0) or (Pos('.', lText) <> 0) then
+        ARow.F[AKey] := lNumber
+      else if (Abs(lNumber) < 9e18) and (Frac(lNumber) = 0) then
+        ARow.L[AKey] := Trunc(lNumber);
+    end;
+  end;
+
+begin
+  if not xeTerrainWriteGrassStatus(ARow, ARecord) then
+    Exit;
+  lModel := xeCellLogicalModelPath(xeCellModelPath(ARecord));
+  if lModel = '' then
+    ARow.O['modelLogical'] := nil
+  else
+    ARow.S['modelLogical'] := lModel;
+  lData := ARecord.ElementBySignature[DATA];
+  ReadField('density', 'Density', True);
+  ReadField('minSlope', 'Min Slope', True);
+  ReadField('maxSlope', 'Max Slope', True);
+  ReadField('unitsFromWater', 'Units From Water', True);
+  ReadField('unitsFromWaterType', 'Units From Water Type', True);
+  ReadField('positionRange', 'Position Range', False);
+  ReadField('heightRange', 'Height Range', False);
+  ReadField('colorRange', 'Color Range', False);
+  ReadField('wavePeriod', 'Wave Period', False);
+  lFlags := xeTerrainChildByPath(lData, 'Flags');
+  if not Assigned(lFlags) or not VarIsOrdinal(lFlags.NativeValue) then begin
+    ARow.O['flags'] := nil;
+    ARow.O['flagsText'] := nil;
+    ARow.O['vertexLighting'] := nil;
+    ARow.O['uniformScaling'] := nil;
+    ARow.O['fitToSlope'] := nil;
+    Exit;
+  end;
+  lRawFlags := xeTerrainElementInt64(lFlags);
+  ARow.L['flags'] := lRawFlags;
+  lFlagText := ARow.A['flagsText'];
+  for i := Low(FlagNames) to High(FlagNames) do
+    if (lRawFlags and (1 shl i)) <> 0 then
+      lFlagText.Add(FlagNames[i]);
+  ARow.B['vertexLighting'] := (lRawFlags and $01) <> 0;
+  ARow.B['uniformScaling'] := (lRawFlags and $02) <> 0;
+  ARow.B['fitToSlope'] := (lRawFlags and $04) <> 0;
+end;
+
+procedure xeTerrainCollectGrass(const ATexture: TJsonObject; const ALink: IwbElement;
+  const AGrass: TJsonObject);
+var
+  lLtex, lGras: IwbMainRecord;
+  lList: IwbContainerElementRef;
+  lTextureID, lGrassID: string;
+  lTextures, lRecords, lRow: TJsonObject;
+  lRefs: TJsonArray;
+  i: Integer;
+begin
+  lTextureID := xeTerrainGrassLink(ALink, LTEX, lLtex);
+  if lTextureID = '' then begin
+    ATexture.O['canonicalFormId'] := nil;
+    Exit;
+  end;
+  ATexture.S['canonicalFormId'] := lTextureID;
+  lTextures := AGrass.O['ltex'];
+  if lTextures.Contains(lTextureID) then
+    Exit;
+  lRow := lTextures.O[lTextureID];
+  if not xeTerrainWriteGrassStatus(lRow, lLtex) then begin
+    lRow.O['grassFormIds'] := nil;
+    Exit;
+  end;
+  lRefs := lRow.A['grassFormIds'];
+  lList := xeTerrainContainer(xeTerrainChildByPath(lLtex, 'Grasses'));
+  if not Assigned(lList) then
+    Exit; // Resolved LTEX without GNAM: known empty list.
+  lRecords := AGrass.O['gras'];
+  for i := 0 to Pred(lList.ElementCount) do begin
+    lGrassID := xeTerrainGrassLink(lList.Elements[i], GRAS, lGras);
+    if lGrassID = '' then begin
+      lRefs.Add(TJsonObject(nil));
+      Continue;
+    end;
+    lRefs.Add(lGrassID);
+    if not lRecords.Contains(lGrassID) then
+      xeTerrainWriteGrassRecord(lRecords.O[lGrassID], lGras);
+  end;
+end;
+
 procedure xeTerrainWriteLayerHeader(const ATarget: TJsonObject; const AKind: string;
-  const ALayerIndex: Integer; const AHeader: IwbElement);
+  const ALayerIndex: Integer; const AHeader: IwbElement; const AGrass: TJsonObject);
 var
   lElement: IwbElement;
 begin
@@ -258,6 +427,8 @@ begin
   lElement := xeTerrainChildByPath(AHeader, 'Texture');
   if Assigned(lElement) then
     xeTerrainWriteFormIDRef(ATarget.O['texture'], lElement);
+  if Assigned(AGrass) then
+    xeTerrainCollectGrass(ATarget.O['texture'], lElement, AGrass);
   lElement := xeTerrainChildByPath(AHeader, 'Quadrant');
   if Assigned(lElement) then begin
     ATarget.I['quadrant'] := xeTerrainElementInt64(lElement);
@@ -500,7 +671,7 @@ end;
 
 procedure xeTerrainWriteLand(const ATarget: TJsonObject; const ALand: IwbMainRecord;
   const AAlphaMode: TxeTerrainAlphaMode; const ADecodedLimit: Integer;
-  const AIncludeHeight: Boolean);
+  const AIncludeHeight: Boolean; const AGrass: TJsonObject);
 var
   lLayerContainer, lChildContainer: IwbContainerElementRef;
   lLayersNode, lChild, lLayerElement, lHeaderNode, lAlphaNode: IwbElement;
@@ -558,7 +729,7 @@ begin
         lHeaderNode := xeTerrainFindChild(lLayerElement, 'ATXT', 'ALPHA LAYER');
       if not Assigned(lHeaderNode) then
         lHeaderNode := lLayerElement;
-      xeTerrainWriteLayerHeader(lLayerObject, lKind, lLayerIndex, lHeaderNode);
+      xeTerrainWriteLayerHeader(lLayerObject, lKind, lLayerIndex, lHeaderNode, AGrass);
       if lKind = 'alpha' then begin
         lAlphaNode := xeTerrainFindChild(lLayerElement, 'VTXT', 'ALPHA LAYER DATA');
         if Assigned(lAlphaNode) then begin
@@ -603,9 +774,9 @@ var
   lMinX, lMinY, lMaxX, lMaxY, lCellCount, lMaxCells, lDecodedLimit, lX, lY: Integer;
   lAlphaMode: TxeTerrainAlphaMode;
   lAlphaText, lFileId: string;
-  lIncludeHeight, lIncludeWater: Boolean;
+  lIncludeHeight, lIncludeWater, lIncludeGrass: Boolean;
   lCells, lMissing: TJsonArray;
-  lCellObject: TJsonObject;
+  lCellObject, lGrass, lUnits: TJsonObject;
 
   procedure WriteCell(const ACell, ALand: IwbMainRecord);
   var
@@ -623,7 +794,7 @@ var
       xeCellWriteWater(lRow.O['water'], ACell, lWorld, True);
     end;
     if Assigned(ALand) then
-      xeTerrainWriteLand(lRow, ALand, lAlphaMode, lDecodedLimit, lIncludeHeight);
+      xeTerrainWriteLand(lRow, ALand, lAlphaMode, lDecodedLimit, lIncludeHeight, lGrass);
   end;
 
   function FindLand(const ACell: IwbMainRecord): IwbMainRecord;
@@ -700,7 +871,17 @@ begin
   end;
 
   xeTerrainRejectUnknownArgs(AArgs, ['file', 'formId', 'gridMin', 'gridMax', 'maxCells',
-    'alpha', 'alphaLimit', 'includeHeight', 'includeHeights', 'heights', 'includeWater']);
+    'alpha', 'alphaLimit', 'includeHeight', 'includeHeights', 'heights', 'includeWater', 'includeGrass']);
+
+  lIncludeGrass := False;
+  if AArgs.Contains('includeGrass') then begin
+    if AArgs.Types['includeGrass'] <> jdtBool then
+      raise xeAutomationInvalidRequest('Automation terrain.land_layers includeGrass must be a boolean');
+    lIncludeGrass := AArgs.B['includeGrass'];
+    if lIncludeGrass and not (wbGameMode in [gmTES5, gmSSE, gmFO4]) then
+      raise ExeAutomationError.Create(xeAutomationErrorUnsupportedGameMode,
+        'Grass metadata is supported for TES5 and Fallout 4');
+  end;
 
   lIncludeWater := False;
   if AArgs.Contains('includeWater') then begin
@@ -744,6 +925,22 @@ begin
     Result.O['limits'].I['requestedCells'] := lCellCount;
     Result.S['alphaMode'] := lAlphaText;
 
+    lGrass := nil;
+    if lIncludeGrass then begin
+      lGrass := Result.O['grass'];
+      lUnits := lGrass.O['units'];
+      lUnits.S['density'] := 'authored byte';
+      lUnits.S['minSlope'] := 'degrees';
+      lUnits.S['maxSlope'] := 'degrees';
+      lUnits.S['unitsFromWater'] := 'native game units';
+      lUnits.S['unitsFromWaterType'] := 'authored enum';
+      lUnits.S['positionRange'] := 'native';
+      lUnits.S['heightRange'] := 'native';
+      lUnits.S['colorRange'] := 'native';
+      lUnits.S['wavePeriod'] := 'native';
+      lGrass.O['ltex'] := TJsonObject.Create;
+      lGrass.O['gras'] := TJsonObject.Create;
+    end;
     lCells := Result.A['cells'];
     lMissing := Result.A['missing'];
     for lY := lMinY to lMaxY do

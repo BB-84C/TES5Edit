@@ -474,6 +474,12 @@ and `terrain.land_layers`. For the latter, only the opt-in shape includes
 resolved CELLs without LAND in `cells[]`; test `landPresent` before reading
 LAND payload. Omission and `false` preserve the 0.39 response.
 
+## 0.41 — terrain grass metadata on demand
+
+`terrain.land_layers {includeGrass:true}` adds canonical texture keys and
+shared LTEX and GRAS tables on TES5/SSE and FO4. Omission and `false` preserve
+the 0.40 result bytes. No new sampling behavior is implied.
+
 ## What stays additive
 
 - New fields under `supports.*` subtrees.

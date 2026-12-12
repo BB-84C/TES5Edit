@@ -888,6 +888,35 @@ records return an explicitly empty `parents: []` when requested. If
 - `ordering: "nearest-first"`
 - `relationKey: "parents"`
 
+## 0.41 — opt-in authored terrain grass metadata
+
+`terrain.land_layers {includeGrass:true}` adds `texture.canonicalFormId` to each
+BTXT/ATXT row and a shared `grass` object: `{units, ltex, gras}`. Both tables are
+keyed by eight-digit load-order FormID. The layer key is based on the resolved
+link or file-to-load-order mapping, not a formatted display string. A null key
+means no canonical ID could be read. Existing LAND selection, layer ordering,
+alpha, height, and optional water output are otherwise unchanged.
+
+Each `grass.ltex[id]` reads the winning LTEX's `Grasses/GNAM` in xEdit's array
+order, on TES5/SSE and Fallout 4. `grassFormIds` is empty for a resolved LTEX
+with no links, null for a deleted or unresolved LTEX, and may contain null for
+an individual absent/unmappable link. A link with a recoverable ID but no
+resolved GRAS has its own `status: "unresolved"` table entry. `status` is one of
+`resolved`, `unresolved`, `deleted`; `sourceFile` names the winning file when
+known. A tombstone is not replaced by an older record.
+
+Resolved GRAS rows return `modelLogical` and all named `DATA` fields: `density`,
+`minSlope`, `maxSlope`, `unitsFromWater`, `unitsFromWaterType`, `positionRange`,
+`heightRange`, `colorRange`, `wavePeriod`, and `flags`. Flags also include the
+known `flagsText` names and their booleans: `vertexLighting` (0x01),
+`uniformScaling` (0x02), `fitToSlope` (0x04). Missing or invalid leaf values and
+missing model paths are null, not zeros. The `units` map distinguishes authored
+bytes, degrees, game units, authored enum and native scalars. No placement,
+density normalization, height filtering or engine sampling is performed.
+
+This option is supported where `supports.terrainGrassMetadata` is true.
+Omission and `false` preserve the 0.40 response bytes.
+
 ## 0.40 — opt-in CELL/WRLD water metadata
 
 For TES5/SSE and Fallout 4, `terrain.land_layers` and `cell.references` accept
