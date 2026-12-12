@@ -1707,6 +1707,14 @@ Impact on later phases:
 - Callers no longer need a follow-up `elements.copy_child_to` for MHDT; `copyRecordBody:true` is enough for a WRLD override. `Large References`/RNAM still stays out by CK rule.
 - The x64 LiteDebug build is the deployed artifact; serve mode suppresses upstream's "you started the 64bit version" prompt, so x64 is safe for SSE automation but a GUI/manual run on SSE would show it.
 
+## Starfield water and authored WRLD large references (contract 0.42, 2026-12-11)
+
+Starfield can opt in to the exterior water data surface, including sparse paired
+WRLD XCLW/WHGT rows independently of CELL XCLW and LAND availability.
+`world.large_references` reads paged RNAM coverage/source mappings on TES5,
+FO4 and Starfield with WRLD, carrier, and REFR winner provenance. It enumerates
+physical index carriers instead of treating a winner that omits RNAM as empty.
+
 ## Authored terrain grass metadata (contract 0.41, 2026-12-11)
 
 `terrain.land_layers` can opt in to deduplicated winning LTEX/GRAS records and
