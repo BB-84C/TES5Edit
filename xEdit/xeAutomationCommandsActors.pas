@@ -138,7 +138,7 @@ begin
   if not Records.Contains(Key) then begin
     if Records.Count >= 1024 then raise xeAutomationInvalidTarget('Actor graph exceeds 1024 records');
     Row := Records.O[Key];
-    Row.S['signature'] := Result.Signature;
+    Row.S['signature'] := string(Result.Signature);
     Row.S['formId'] := Key;
     Row.S['localId'] := IntToHex(Result.LoadOrderFormID.ObjectID, 8);
     Row.S['file'] := Result.MasterOrSelf._File.FileName;
@@ -169,6 +169,10 @@ begin
   end;
   Entries := Rows(R, 'Leveled List Entries');
   if not Assigned(Entries) then Exit;
+  if Output.A['leveledNpcs'].Count >= 128 then begin
+    Note('leveled_npc_expansion_limit:' + ID(R));
+    Exit;
+  end;
   Row := Output.A['leveledNpcs'].AddObject;
   Row.S['list'] := ID(R);
   for var i := 0 to Pred(Entries.ElementCount) do begin
@@ -383,7 +387,9 @@ begin
     if wbGameMode = gmSF1 then begin
       Morph := Link(R, 'MNAM');
       if Assigned(Morph) then begin
-        Row.S['morph'] := ID(Morph);
+        // The preview uses `morph` for ARMA world morphs. A head's chargen
+        // template is HDPT.MNAM, not an ARMA morph to apply.
+        Row.S['headMorph'] := ID(Morph);
         Row.S['tcmp'] := TextAt(Morph, 'TCMP');
       end;
     end;

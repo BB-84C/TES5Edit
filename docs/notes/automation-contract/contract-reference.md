@@ -907,7 +907,8 @@ A missing or deleted linked record does not silently become a valid model.
   heights, available face textures and color data. A Fallout 4 CLFM remapping
   index is a float, not packed RGBA; HNAM/HLTX are race-specific LUTs.
 - `headParts` includes race defaults and authored NPC parts, extra parts,
-  models and available Starfield MRPH/TCMP references. `facegen` is a logical
+  models and available Starfield HDPT.MNAM references (`headMorph`, `tcmp`).
+  Only an armor addon's selected world morph uses `parts[].morph`. `facegen` is a logical
   path derived from the defining plugin and local ID, not an assertion that
   this file is installed. `tintLayers` and `rawAppearance` retain authored
   field values and order; the daemon does not apply morphs or decode animation.
