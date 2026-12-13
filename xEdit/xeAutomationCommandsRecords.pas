@@ -18,6 +18,9 @@ uses
   xeAutomationObjectModel;
 
 procedure xeAutomationRegisterRecordsCommands;
+// Shared by owned-edit LAND commands so override creation uses the normal
+// native master preflight, consent, ownership and copy refusal checks.
+function xeAutomationRecordsCopyInto(const AArgs: TJsonObject): TJsonObject;
 
 implementation
 

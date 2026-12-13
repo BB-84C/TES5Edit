@@ -30,6 +30,8 @@ uses
   wbImplementation,
   wbDefinitionsSignatures,
   xeAutomationCommandsCells,
+  xeAutomationCommandsRecords,
+  xeAutomationMutationPolicy,
   xeAutomationDataLookup,
   xeAutomationErrors,
   xeAutomationObjectModel,
@@ -79,6 +81,23 @@ begin
     varLongWord, varInt64, varUInt64:
       Result := Int64(lValue);
   end;
+end;
+
+// The generic float formatter rounds through a display precision factor;
+// even an integral VHGT offset of 39 can be read as 38.9999999015345. That
+// produces artificial cracks between grids. In an owned session use the real
+// f32 scalar leaves for terrain offsets and opacity, including in-memory edits.
+function xeTerrainStoredFloat(const E: IwbElement): Double;
+var Data: IwbDataContainer; P: Pointer; V: Single;
+begin
+  if FindCmdLineSwitch('automation-stock-owned-edit') and Supports(E, IwbDataContainer, Data) then begin
+    P := Data.DataBasePtr;
+    if Assigned(P) and (NativeUInt(Data.DataEndPtr) = NativeUInt(P) + SizeOf(V)) then begin
+      Move(P^,V,SizeOf(V));
+      if not IsNaN(V) and not IsInfinite(V) then Exit(V);
+    end;
+  end;
+  Result := xeTerrainElementDouble(E);
 end;
 
 function xeTerrainContainer(const AElement: IwbElement): IwbContainerElementRef;
@@ -554,7 +573,7 @@ begin
       end;
       with lEntries.AddObject do begin
         I['position'] := xeTerrainElementInt64(lPosition);
-        F['opacity'] := xeTerrainElementDouble(lOpacity);
+        F['opacity'] := xeTerrainStoredFloat(lOpacity);
       end;
     end;
     Exit;
@@ -576,7 +595,7 @@ begin
     if Assigned(lPosition) then
       PWord(@lBytes[i * xeTerrainAlphaEntryBytes])^ := Word(xeTerrainElementInt64(lPosition));
     if Assigned(lOpacity) then
-      PSingle(@lBytes[i * xeTerrainAlphaEntryBytes + 4])^ := xeTerrainElementDouble(lOpacity);
+      PSingle(@lBytes[i * xeTerrainAlphaEntryBytes + 4])^ := xeTerrainStoredFloat(lOpacity);
   end;
   ATarget.I['emitted'] := lCount;
   ATarget.S['layout'] := 'u16 position, 2 unused bytes, f32 opacity (little endian)';
@@ -621,7 +640,7 @@ begin
   end;
   lOffset := xeTerrainChildByPath(AVhgt, 'Offset');
   if Assigned(lOffset) then
-    ATarget.F['offset'] := xeTerrainElementDouble(lOffset);
+    ATarget.F['offset'] := xeTerrainStoredFloat(lOffset);
   lRows := xeTerrainChildByPath(AVhgt, 'Height Data');
   if not Assigned(lRows) then
     Exit;
@@ -761,6 +780,21 @@ begin
   Result := True;
 end;
 
+function xeTerrainWinningLand(const ACell: IwbMainRecord): IwbMainRecord;
+begin
+  // A metadata-only CELL override does not delete an inherited landscape.
+  Result := ACell.ChildBySignature[LAND];
+  if not Assigned(Result) then
+    for var j := 0 to Pred(ACell.OverrideCount) do begin
+      Result := ACell.Overrides[j].ChildBySignature[LAND];
+      if Assigned(Result) then Break;
+    end;
+  if Assigned(Result) then begin
+    Result := Result.MasterOrSelf.HighestOverrideOrSelf[High(Integer)];
+    if Result.IsDeleted then Result := nil;
+  end;
+end;
+
 function xeAutomationTerrainLandLayers(const AArgs: TJsonObject): TJsonObject;
 var
   lFile: IwbFile;
@@ -795,25 +829,6 @@ var
       xeTerrainWriteLand(lRow, ALand, lAlphaMode, lDecodedLimit, lIncludeHeight, lGrass);
   end;
 
-  function FindLand(const ACell: IwbMainRecord): IwbMainRecord;
-  var
-    j: Integer;
-  begin
-    // An override may carry only CELL metadata; its lack of a physical LAND does not delete
-    // the inherited landscape. Find the LAND child in the CELL chain, then read its winner.
-    Result := ACell.ChildBySignature[LAND];
-    if not Assigned(Result) then
-      for j := 0 to Pred(ACell.OverrideCount) do begin
-        Result := ACell.Overrides[j].ChildBySignature[LAND];
-        if Assigned(Result) then
-          Break;
-      end;
-    if Assigned(Result) then begin
-      Result := Result.MasterOrSelf.HighestOverrideOrSelf[High(Integer)];
-      if Result.IsDeleted then
-        Result := nil;
-    end;
-  end;
 begin
   lFileId := xeAutomationRequireStringArg(AArgs, 'file');
   lFile := xeAutomationRequirePluginFile(lFileId);
@@ -966,7 +981,7 @@ begin
                not xeCellGridCoord(lCandidate, lCellX, lCellY) then Continue;
             if (lCellX <> lX) or (lCellY <> lY) then Continue;
             lCell := lWinner;
-            lLand := FindLand(lCandidate);
+            lLand := xeTerrainWinningLand(lCandidate);
             if not Assigned(lLand) and not lIncludeWater then Continue;
             WriteCell(lCell, lLand);
             lFound := True;
@@ -999,9 +1014,13 @@ begin
   end;
 end;
 
+{$I xeAutomationTerrainOwned.inc}
+
 procedure xeAutomationRegisterTerrainCommands;
 begin
   xeAutomationRegisterCommand('terrain.land_layers', xeAutomationTerrainLandLayers);
+  xeAutomationRegisterCommand('terrain.set_heights', xeTerrainSetHeights);
+  xeAutomationRegisterCommand('terrain.paint_layer', xeTerrainPaintLayer);
 end;
 
 end.
