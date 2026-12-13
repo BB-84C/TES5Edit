@@ -888,6 +888,76 @@ records return an explicitly empty `parents: []` when requested. If
 - `ordering: "nearest-first"`
 - `relationKey: "parents"`
 
+## 0.48 — Export winning world placements as indexed NDJSON
+
+`world.export_placements {file, formId, out, grid?}` takes the **WRLD** locator
+as in `world.large_references`. Omit `grid` for the complete world or pass
+`[minX,minY,maxX,maxY]` (inclusive, signed 16-bit). Capability:
+`supports.worldExportPlacements`. This is a synchronous export of in-memory
+winners; it neither saves nor mutates plugins. The pipe returns only the receipt:
+`schema`, `path`, `bytes`, `sha256`, `cells`, `placements`, `rnam`, `extra`,
+`indexOffset` and `elapsedMs`. The digest covers all file bytes, including the
+final LF. The artifact is a snapshot, not a live binding; export again after edits.
+
+**Output contract.** `out` is an existing absolute local directory, not a file.
+A host must launch the daemon with `-automation-export-root:<directory>`; the
+MCP launcher uses `BGS_XEDIT_EXPORT_ROOT` or the existing `.dsh/artifacts`
+directory under its configured `BGS_XEDIT_MO2_WORKSPACE_ROOT`. Without a root
+the command fails closed. Output stays within that root, outside game Data;
+network paths, drive roots, traversal, reparse points and paths longer than
+190 characters are rejected. The daemon picks a unique `placements-<UUID>.ndjson`
+name and publishes it only after a successful write; no overwrite option. Provide
+a client timeout above the 210-second bulk transfer budget. Consumers manage
+artifact retention independently of the xEdit session.
+
+**On disk: `xedit-world-placements/v1`, UTF-8 without BOM, LF, one JSON object
+per line.** All offsets and lengths are in **bytes**. Do not open in text mode
+when seeking. The first object is `type:"header"`, carrying schema, WRLD ID
+(`worldspace`), file, editorId, optional grid, `cellSize`, `rotationUnit:"degrees"`
+and loaded `plugins` in order (file, order and modified). Then:
+
+1. Each segment starts with a `type:"cell"` marker, followed by `count` plain
+   placement objects (the default `cell.references` wire shape, **no** wrapper).
+   Read every matching segment: several physical CELLs can share the same XY.
+   A segment's `cell` identity is the source, not a new location inferred from
+   its position. Empty cells are retained. Full load-order FormID deduplicates
+   placements. `deleted` rows may have no DATA; test flags before transforms.
+2. A direct child of the WRLD is a separate `persistent:true` segment without
+   a grid. For rectangle queries, owned positions are filtered with
+   `floor(x/cellSize),floor(y/cellSize)`; rows without coordinates are retained
+   for state reconciliation. `cellSize` is 4096 for TES5/FO4 and 100 for SF1.
+3. `type:"rnam"` rows preserve `coverage`, `source`, `carrierFile`, `ref` and
+   `winner` from `world.large_references`. Resolve via `ref.formId`. If a matched
+   REFR has **not** been emitted (e.g. its anchor lies beyond the requested grid),
+   the first such row embeds the additional placement as `reference`; subsequent
+   coverage rows refer to it by ID. Missing links stay unresolved. `rnam` counts
+   coverage rows, **not** additional objects. `placements = sum(count) + extra`.
+4. Seek to the receipt's `indexOffset` and read one line (`type:"index"`).
+   `cells[]` contains marker fields plus `byteOffset`, `byteLength` (including
+   marker and final LF), and `count`. `rnamOffset`, `rnamLength`, `rnamCount`
+   and `extraCount` describe the RNAM block. The last `type:"end"` line repeats
+   `indexOffset`, `cells` and `placements` for readers without the receipt.
+
+```python
+with open(receipt['path'], 'rb') as f:
+    header = json.loads(f.readline())
+    assert header['schema'] == 'xedit-world-placements/v1'
+    f.seek(receipt['indexOffset'])
+    index = json.loads(f.readline())
+    for c in index['cells']:
+        if c.get('grid') != [4, -12]:
+            continue
+        f.seek(c['byteOffset'])
+        marker = json.loads(f.readline())
+        for _ in range(c['count']):
+            consume(json.loads(f.readline()))
+        assert f.tell() == c['byteOffset'] + c['byteLength']
+```
+
+For a render, also read the persistent segment, apply the relevant coverage
+mappings from the RNAM block and merge by complete FormID. Visibility, LOD,
+geometry and material selection remain consumer decisions.
+
 ## 0.47.1 — Count CELL rosters and read RNAM placements directly
 
 `world.cell_summary {file, interior?, sort?, offset?, limit?}` is a read-only

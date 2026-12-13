@@ -6,13 +6,15 @@ const
 type
   TxePlacementSink = class
   private
-    FDirectory, FHandle: THandle;
+    FHandle: THandle;
+    FParents: TList<THandle>;
     FStream: THandleStream;
     FPending, FName: string;
     FBuffer: TBytes;
     FUsed: Integer;
     FBytes: Int64;
     FHash: THashSHA2;
+    procedure PinDirectory(const Directory: string);
     procedure Flush;
   public
     constructor Create(const Destination: string);
@@ -26,7 +28,7 @@ function xeExportDirectory(const Path: string): string;
 var Part: string; Attr: Cardinal;
 begin
   Result := ExcludeTrailingPathDelimiter(StringReplace(Path, '/', '\', [rfReplaceAll]));
-  if (Length(Result) < 4) or not CharInSet(Result[1], ['A'..'Z','a'..'z']) or
+  if (Length(Result) < 4) or (Length(Result) > MAX_PATH - 70) or not CharInSet(Result[1], ['A'..'Z','a'..'z']) or
      (Copy(Result, 2, 2) <> ':\') or (Pos(':', Result, 3) > 0) or (Pos(#0, Result) > 0) or
      (GetDriveType(PChar(Copy(Result, 1, 3))) <> DRIVE_FIXED) or
      not SameText(ExpandFileName(Result), Result) then
@@ -41,21 +43,36 @@ begin
   end;
 end;
 
+// Hold every directory from the drive down while creating and publishing a
+// new leaf. Checking attributes alone would allow a parent to be exchanged
+// for a junction between validation and CreateFile.
+procedure TxePlacementSink.PinDirectory(const Directory: string);
+var Info: TByHandleFileInformation; H: THandle;
+begin
+  if Length(Directory) <= 3 then Exit;
+  PinDirectory(ExtractFileDir(Directory));
+  H := CreateFile(PChar(Directory), FILE_READ_ATTRIBUTES, FILE_SHARE_READ or FILE_SHARE_WRITE,
+    nil, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS or FILE_FLAG_OPEN_REPARSE_POINT, 0);
+  if H = INVALID_HANDLE_VALUE then RaiseLastOSError;
+  FParents.Add(H);
+  if not GetFileInformationByHandle(H, Info) then RaiseLastOSError;
+  if Info.dwFileAttributes and (FILE_ATTRIBUTE_REPARSE_POINT or FILE_ATTRIBUTE_DIRECTORY) <> FILE_ATTRIBUTE_DIRECTORY then
+    raise xeAutomationInvalidRequest('Export parent must be an ordinary directory');
+end;
+
 constructor TxePlacementSink.Create(const Destination: string);
 var Root, Dir: string; Ticket: TGUID;
 begin
   inherited Create;
-  FDirectory := INVALID_HANDLE_VALUE;
   FHandle := INVALID_HANDLE_VALUE;
+  FParents := TList<THandle>.Create;
   if not wbFindCmdLineParam('automation-export-root', Root) or (Root = '') then
     raise xeAutomationInvalidTarget('No host export root; configure BGS_XEDIT_EXPORT_ROOT and launch a new session');
   Root := IncludeTrailingPathDelimiter(xeExportDirectory(Root));
   Dir := IncludeTrailingPathDelimiter(xeExportDirectory(Destination));
   if not StartsText(Root, Dir) or StartsText(IncludeTrailingPathDelimiter(wbDataPath), Dir) then
     raise xeAutomationInvalidRequest('out must be inside the host export root and outside game Data');
-  FDirectory := CreateFile(PChar(ExcludeTrailingPathDelimiter(Dir)), FILE_READ_ATTRIBUTES,
-    FILE_SHARE_READ or FILE_SHARE_WRITE, nil, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS or FILE_FLAG_OPEN_REPARSE_POINT, 0);
-  if FDirectory = INVALID_HANDLE_VALUE then RaiseLastOSError;
+  PinDirectory(ExcludeTrailingPathDelimiter(Dir));
   // The client selects a directory, never the filename. No existing leaf is
   // opened for writing. Publish only after every byte was successfully written.
   if CreateGUID(Ticket) <> 0 then raise xeAutomationInvalidTarget('Cannot allocate export ID');
@@ -74,7 +91,10 @@ begin
   FStream.Free;
   if FHandle <> INVALID_HANDLE_VALUE then CloseHandle(FHandle);
   if FPending <> '' then SysUtils.DeleteFile(FPending);
-  if FDirectory <> INVALID_HANDLE_VALUE then CloseHandle(FDirectory);
+  if Assigned(FParents) then begin
+    for var H in FParents do CloseHandle(H);
+    FParents.Free;
+  end;
   inherited;
 end;
 
@@ -134,7 +154,11 @@ var
     xeCellWritePlacement(RefRow, Ref, Cell, True, False, Cache);
     if Persistent and Limited then begin
       var Pos := RefRow.O['position'];
-      if Pos.B['present'] and not InRange(Floor(Pos.F['x'] / wbCellSizeFactor), Floor(Pos.F['y'] / wbCellSizeFactor)) then begin
+      // Half-open world bounds implement floor even for negative coordinates
+      // without converting out-of-world sentinel values to integers.
+      if Pos.B['present'] and ((Pos.F['x'] < MinX * wbCellSizeFactor) or
+         (Pos.F['x'] >= (MaxX + 1) * wbCellSizeFactor) or (Pos.F['y'] < MinY * wbCellSizeFactor) or
+         (Pos.F['y'] >= (MaxY + 1) * wbCellSizeFactor)) then begin
         // An out-of-range persistent reference can still be needed by RNAM.
         Seen.Remove(Ref.LoadOrderFormID.ToCardinal);
         Exit;
@@ -146,16 +170,14 @@ var
 
   procedure Segment(const Cell: IwbMainRecord; Persistent: Boolean);
   var Origin, Winner, Version: IwbMainRecord;
-      Scanned, X, Y, Before: Integer; Truncated: Boolean;
+      Scanned, X, Y, Before: Integer; Truncated, HasGrid: Boolean;
       Offset: Int64; Item: TJsonObject;
   begin
     Origin := Cell.MasterOrSelf;
     if not CellIDs.TryAdd(Origin.LoadOrderFormID.ToCardinal, 0) then Exit;
     Winner := Origin.HighestOverrideOrSelf[High(Integer)];
-    if not Persistent then begin
-      if not xeCellGridCoord(Winner, X, Y) and not xeCellGridCoord(Origin, X, Y) then Exit;
-      if not InRange(X,Y) then Exit;
-    end;
+    HasGrid := not Persistent and (xeCellGridCoord(Winner, X, Y) or xeCellGridCoord(Origin, X, Y));
+    if not Persistent and Limited and (not HasGrid or not InRange(X,Y)) then Exit;
     Refs.Clear;
     Scanned := 0;
     Truncated := False;
@@ -171,7 +193,7 @@ var
     Item.S['formId'] := Origin.LoadOrderFormID.ToString(False);
     Item.S['sourceFile'] := Winner._File.FileName;
     Item.B['persistent'] := Persistent;
-    if not Persistent then begin
+    if HasGrid then begin
       Item.A['grid'].Add(X);
       Item.A['grid'].Add(Y);
     end;
@@ -222,6 +244,7 @@ var
       Header.A['grid'].Assign(Args.A['grid']);
     end;
     Sink.Line(Header);
+    Index.A['cells'].Clear; // Preserve an empty array for an uncovered grid.
     Master := World.MasterOrSelf;
     Walk(Master.ChildGroup, 0);
     for var i := 0 to Pred(Master.OverrideCount) do Walk(Master.Overrides[i].ChildGroup, 0);
