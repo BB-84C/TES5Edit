@@ -3,27 +3,6 @@
 const
   xePlacementSchema = 'xedit-world-placements/v1';
 
-type
-  TxePlacementSink = class
-  private
-    FHandle: THandle;
-    FParents: TList<THandle>;
-    FStream: THandleStream;
-    FPending, FName: string;
-    FBuffer: TBytes;
-    FUsed: Integer;
-    FBytes: Int64;
-    FHash: THashSHA2;
-    procedure PinDirectory(const Directory: string);
-    procedure Flush;
-  public
-    constructor Create(const Destination: string);
-    destructor Destroy; override;
-    procedure Line(const Value: TJsonObject);
-    procedure Publish(const Receipt: TJsonObject);
-    property Bytes: Int64 read FBytes;
-  end;
-
 function xeExportDirectory(const Path: string): string;
 var Part: string; Attr: Cardinal;
 begin
@@ -46,7 +25,7 @@ end;
 // Hold every directory from the drive down while creating and publishing a
 // new leaf. Checking attributes alone would allow a parent to be exchanged
 // for a junction between validation and CreateFile.
-procedure TxePlacementSink.PinDirectory(const Directory: string);
+procedure TxeWorldExportSink.PinDirectory(const Directory: string);
 var Info: TByHandleFileInformation; H: THandle;
 begin
   if Length(Directory) <= 3 then Exit;
@@ -60,7 +39,7 @@ begin
     raise xeAutomationInvalidRequest('Export parent must be an ordinary directory');
 end;
 
-constructor TxePlacementSink.Create(const Destination: string);
+constructor TxeWorldExportSink.Create(const Destination: string; Kind: TxeWorldExportKind);
 var Root, Dir: string; Ticket: TGUID;
 begin
   inherited Create;
@@ -76,7 +55,10 @@ begin
   // The client selects a directory, never the filename. No existing leaf is
   // opened for writing. Publish only after every byte was successfully written.
   if CreateGUID(Ticket) <> 0 then raise xeAutomationInvalidTarget('Cannot allocate export ID');
-  FName := Dir + 'placements-' + Copy(GUIDToString(Ticket), 2, 36) + '.ndjson';
+  if Kind = wekTerrain then
+    FName := Dir + 'terrain-' + Copy(GUIDToString(Ticket), 2, 36) + '.bin'
+  else
+    FName := Dir + 'placements-' + Copy(GUIDToString(Ticket), 2, 36) + '.ndjson';
   FHandle := CreateFile(PChar(FName + '.partial'), GENERIC_WRITE, 0, nil,
     CREATE_NEW, FILE_ATTRIBUTE_NORMAL or FILE_FLAG_SEQUENTIAL_SCAN, 0);
   if FHandle = INVALID_HANDLE_VALUE then RaiseLastOSError;
@@ -86,7 +68,7 @@ begin
   SetLength(FBuffer, 1024 * 1024);
 end;
 
-destructor TxePlacementSink.Destroy;
+destructor TxeWorldExportSink.Destroy;
 begin
   FStream.Free;
   if FHandle <> INVALID_HANDLE_VALUE then CloseHandle(FHandle);
@@ -98,7 +80,7 @@ begin
   inherited;
 end;
 
-procedure TxePlacementSink.Flush;
+procedure TxeWorldExportSink.Flush;
 begin
   if FUsed = 0 then Exit;
   FStream.WriteBuffer(FBuffer[0], FUsed);
@@ -106,19 +88,25 @@ begin
   FUsed := 0;
 end;
 
-procedure TxePlacementSink.Line(const Value: TJsonObject);
-var Text: UTF8String; N: Integer;
+procedure TxeWorldExportSink.Line(const Value: TJsonObject);
+var Text: UTF8String;
 begin
   Text := UTF8String(xeAutomationSerializeResponse(Value) + #10);
-  N := Length(Text);
-  if FUsed + N > Length(FBuffer) then Flush;
+  Append(Text[1], Length(Text));
+end;
+
+procedure TxeWorldExportSink.Append(const Data; N: Integer);
+begin
+  if (N < 0) then raise xeAutomationInvalidTarget('Invalid export byte count');
+  if N = 0 then Exit;
+  if N > Length(FBuffer) - FUsed then Flush;
   if N > Length(FBuffer) then SetLength(FBuffer, N);
-  Move(Text[1], FBuffer[FUsed], N);
+  Move(Data, FBuffer[FUsed], N);
   Inc(FUsed, N);
   Inc(FBytes, N);
 end;
 
-procedure TxePlacementSink.Publish(const Receipt: TJsonObject);
+procedure TxeWorldExportSink.Publish(const Receipt: TJsonObject);
 begin
   Flush;
   Receipt.S['path'] := FName;
@@ -133,7 +121,7 @@ end;
 
 function xeAutomationWorldExportPlacements(const Args: TJsonObject): TJsonObject;
 var
-  Sink: TxePlacementSink;
+  Sink: TxeWorldExportSink;
   World: IwbMainRecord;
   MinX, MinY, MaxX, MaxY, CellCount, RowCount, RNAMCount, ExtraCount: Integer;
   Seen, CellIDs: TDictionary<Cardinal, Byte>;
@@ -300,7 +288,7 @@ begin
     if (MinX > MaxX) or (MinY > MaxY) then raise xeAutomationInvalidRequest('grid bounds inverted');
   end;
   CellCount := 0; RowCount := 0; RNAMCount := 0; ExtraCount := 0;
-  Sink := TxePlacementSink.Create(xeAutomationRequireStringArg(Args, 'out'));
+  Sink := TxeWorldExportSink.Create(xeAutomationRequireStringArg(Args, 'out'));
   try
     Seen := TDictionary<Cardinal, Byte>.Create;
     CellIDs := TDictionary<Cardinal, Byte>.Create;

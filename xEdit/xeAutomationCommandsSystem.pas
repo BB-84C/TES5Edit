@@ -202,7 +202,8 @@ begin
   Result := TJsonObject.Create;
   // Additive development contract, not a release revision. Clients must check
   // the measurement capability AND result marker; ordinary records.get is not it.
-  Result.S['contractVersion'] := '0.49';
+  Result.S['contractVersion'] := '0.50';
+  Result.O['supports'].B['worldExportTerrain'] := wbGameMode in [gmTES5, gmSSE, gmFO4];
   Result.O['supports'].B['terrainOwnedEdit'] := (wbGameMode in [gmTES5, gmSSE, gmFO4]) and
     wbIKnowWhatImDoing and FindCmdLineSwitch('automation-stock-owned-edit');
   Result.O['supports'].B['worldExportPlacements'] := wbGameMode in [gmTES5, gmSSE, gmFO4, gmSF1];

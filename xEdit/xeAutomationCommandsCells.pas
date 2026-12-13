@@ -16,7 +16,32 @@ unit xeAutomationCommandsCells;
 
 interface
 
-uses JsonDataObjects, wbInterface;
+uses JsonDataObjects, wbInterface, Windows, Classes, Generics.Collections, System.Hash;
+
+// Both indexed world projections share the same pinned-directory, create-new
+// staging and atomic publication boundary. Neither accepts an output filename.
+type
+  TxeWorldExportKind = (wekPlacements, wekTerrain);
+  TxeWorldExportSink = class
+  private
+    FHandle: THandle;
+    FParents: TList<THandle>;
+    FStream: THandleStream;
+    FPending, FName: string;
+    FBuffer: TArray<Byte>;
+    FUsed: Integer;
+    FBytes: Int64;
+    FHash: THashSHA2;
+    procedure PinDirectory(const Directory: string);
+    procedure Flush;
+  public
+    constructor Create(const Destination: string; Kind: TxeWorldExportKind = wekPlacements);
+    destructor Destroy; override;
+    procedure Append(const Data; N: Integer);
+    procedure Line(const Value: TJsonObject);
+    procedure Publish(const Receipt: TJsonObject);
+    property Bytes: Int64 read FBytes;
+  end;
 
 procedure xeAutomationRegisterCellCommands;
 // Shared native accessors also keep actor.appearance placement units and XESP
@@ -44,13 +69,9 @@ implementation
 uses
   SysUtils,
   StrUtils,
-  Classes,
-  Generics.Collections,
   Generics.Defaults,
   Math,
   Variants,
-  Windows,
-  System.Hash,
   wbCommandLine,
   wbLoadOrder,
   xeAutomationHostCli,

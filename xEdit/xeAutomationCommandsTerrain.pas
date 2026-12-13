@@ -22,6 +22,8 @@ implementation
 uses
   SysUtils,
   Classes,
+  Generics.Collections,
+  System.Hash,
   Math,
   Variants,
   Windows,
@@ -1018,9 +1020,11 @@ begin
 end;
 
 {$I xeAutomationTerrainOwned.inc}
+{$I xeAutomationTerrainExport.inc}
 
 procedure xeAutomationRegisterTerrainCommands;
 begin
+  xeAutomationRegisterCommand('world.export_terrain', xeAutomationWorldExportTerrain);
   xeAutomationRegisterCommand('terrain.land_layers', xeAutomationTerrainLandLayers);
   xeAutomationRegisterCommand('terrain.set_heights', xeTerrainSetHeights);
   xeAutomationRegisterCommand('terrain.paint_layer', xeTerrainPaintLayer);
