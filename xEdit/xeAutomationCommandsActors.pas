@@ -11,7 +11,7 @@ implementation
 uses
   Classes, SysUtils, StrUtils, Math, Variants, JsonDataObjects,
   wbInterface, xeAutomationCommandsCells, xeAutomationDataLookup,
-  xeAutomationErrors, xeAutomationRegistry;
+  xeAutomationErrors, xeAutomationObjectModel, xeAutomationRegistry;
 
 // A preview is a deterministic projection, not a game roll. Keep the actual
 // winning records and all leveled choices alongside the selected geometry.

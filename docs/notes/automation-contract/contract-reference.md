@@ -888,6 +888,38 @@ records return an explicitly empty `parents: []` when requested. If
 - `ordering: "nearest-first"`
 - `relationKey: "parents"`
 
+## 0.46 — Read an actor's appearance graph in one command
+
+`actor.appearance {file, formId}` is a read-only query for TES5/SSE, Fallout 4
+and Starfield. `supports.actorAppearance` indicates support. Use an `ACHR`
+for placement and enable-parent data, or an `NPC_` for the base alone. All
+references follow the current in-memory winner. `records` maps load-order IDs
+to signature, defining `file`, `localId`, winning `sourceFile`, `editorId` and
+`deleted`; `sources` and `templates` identify where effective fields came from.
+A missing or deleted linked record does not silently become a valid model.
+
+- `placement` includes position, rotation in degrees, scale, initial flags,
+  `xesp` and a static preview of the direct enable parent. This is not runtime
+  quest or save state. `npc`, `preview_traits` (if inherited), `race`, `sex`,
+  `height`, `heightMin`, `heightMax`, `weight` and `scale` are the resolved
+  preview fields. `scale` includes the placement, NPC height and race height.
+- `appearance` includes male/female skeletons, the selected skeleton, race
+  heights, available face textures and color data. A Fallout 4 CLFM remapping
+  index is a float, not packed RGBA; HNAM/HLTX are race-specific LUTs.
+- `headParts` includes race defaults and authored NPC parts, extra parts,
+  models and available Starfield MRPH/TCMP references. `facegen` is a logical
+  path derived from the defining plugin and local ID, not an assertion that
+  this file is installed. `tintLayers` and `rawAppearance` retain authored
+  field values and order; the daemon does not apply morphs or decode animation.
+- `outfitItems`, `leveledItems` and `leveledNpcs` retain authoring choices.
+  For the deterministic preview, use all LVLI entries when `Use All` is set,
+  otherwise the first; this does not simulate game rolls, level or conditions.
+  `addons` includes race and slot compatibility and both sexes' independent
+  first/third-person paths. `parts` lists selected parts; outfit overlap only
+  suppresses the underlying skin, not other authored outfit pieces. `slots`
+  preserves all contributors as well as a priority-based preview. Extra graph
+  depth, cycles and absent dependencies are reported instead of guessing.
+
 ## 0.45 — Inspect full subrecord bytes and page large arrays
 
 `records.subrecord_bytes {file, formId, signature, index?, offset?, limit?}`
