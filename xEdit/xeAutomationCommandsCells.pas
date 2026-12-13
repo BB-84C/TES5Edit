@@ -19,6 +19,15 @@ interface
 uses JsonDataObjects, wbInterface;
 
 procedure xeAutomationRegisterCellCommands;
+// Shared native accessors also keep actor.appearance placement units and XESP
+// semantics identical to the corresponding cell.references entry.
+function xeCellContainer(const AElement: IwbElement): IwbContainerElementRef;
+function xeCellChildByPath(const AElement: IwbElement; const APath: string): IwbElement;
+function xeCellElementFloat(const AElement: IwbElement): Double;
+function xeCellStructChild(const AElement: IwbElement; const AIndex: Integer): IwbElement;
+function xeCellResolveFormElement(const AElement: IwbElement): IwbMainRecord;
+procedure xeCellWriteVector(const ATarget: TJsonObject; const ARecord: IwbMainRecord; const APrefix: string);
+procedure xeCellWriteEnableParent(const AReference: IwbMainRecord; const ATarget: TJsonObject);
 function xeCellModelPath(const ABase: IwbMainRecord): string;
 function xeCellLogicalModelPath(const AModel: string): string;
 function xeCellGridCoord(const ACell: IwbMainRecord; var AX, AY: Integer): Boolean;
