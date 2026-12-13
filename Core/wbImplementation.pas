@@ -83,6 +83,16 @@ function wbGetGameMasterFile: IwbFile;
 
 function wbCreateKeepAliveRoot: IwbKeepAliveRoot;
 
+// Bounded, in-memory shortcut for unedited, fully backed vanilla REFRs.
+// A false result requires the caller to use the regular live element API.
+type
+  TwbPlacementLeaves = record
+    Base: IwbMainRecord;
+    Transform: array[0..5] of Single;
+    Scale: Single;
+  end;
+function wbTryReadPlacementLeaves(const aRecord: IwbMainRecord; out aLeaves: TwbPlacementLeaves): Boolean;
+
 // No lazy pointer/definition getters: invalid storage is refused, not rebuilt.
 function wbTryCopyStableLeafPayload(const aElement: IwbElement;
   aMaxPayloadBytes: Integer; out aSnapshot: TwbLeafPayloadSnapshot;
@@ -26157,6 +26167,68 @@ begin
   end;
   if Succeeded then aDiagnostic.Reason := 'materialized_existing';
   Result := Succeeded;
+end;
+
+function wbTryReadPlacementLeaves(const aRecord: IwbMainRecord; out aLeaves: TwbPlacementLeaves): Boolean;
+var
+  R: TwbMainRecord;
+  P, Limit: PByte;
+  Header: PwbSubRecordHeaderStruct;
+  BaseID: TwbFormID;
+  HaveTransform, HaveScale: Boolean;
+  Size, HeaderSize: Integer;
+begin
+  Result := False;
+  if not Assigned(aRecord) or (aRecord.Signature <> 'REFR') or aRecord.IsDeleted or
+     not (wbGameMode in [gmTES5, gmSSE, gmFO4, gmSF1]) then Exit;
+  var Obj := aRecord as TObject;
+  if Obj.ClassType <> TwbMainRecord then Exit;
+  R := TwbMainRecord(Obj);
+  // Never bypass unsaved edits, remapped masters, or initialized members.
+  // Only read from the original mapped record span, not from mutable caches.
+  if R.recSkipped or (Length(R.cntElements) <> 0) or (Length(R.mrDataStorage) <> 0) or
+     (Length(R.dcDataStorage) <> 0) or (R.eStates * [esModified,esUnsaved,esDestroying,esResolving] <> []) or
+     (R.cntStates * [csInitializing,csReseting,csInit,csInitDone] <> []) or
+     (R.dcFlags * [dcfStorageInvalid,dcfBasePtrInvalid] <> []) or
+     not Assigned(R.dcBasePtr) or not Assigned(R.dcEndPtr) or
+     (NativeUInt(R.dcEndPtr) < NativeUInt(R.dcBasePtr) + NativeUInt(wbSizeOfMainRecordStruct)) or
+     R.mrStruct.mrsFlags.IsCompressed or (fsMastersUpdating in aRecord._File.FileStates) then Exit;
+  P := PByte(R.dcBasePtr) + wbSizeOfMainRecordStruct;
+  Limit := PByte(R.dcEndPtr);
+  if NativeUInt(Limit) - NativeUInt(P) <> R.mrStruct.mrsDataSize then Exit;
+  HeaderSize := TwbSubRecordHeaderStruct.SizeOf;
+  BaseID := TwbFormID.Null;
+  HaveTransform := False;
+  HaveScale := False;
+  aLeaves.Scale := 1;
+  while NativeUInt(P) < NativeUInt(Limit) do begin
+    if NativeUInt(Limit) - NativeUInt(P) < NativeUInt(HeaderSize) then Exit;
+    Header := PwbSubRecordHeaderStruct(P);
+    Inc(P, HeaderSize);
+    Size := Header.srsDataSize;
+    if NativeUInt(Size) > NativeUInt(Limit) - NativeUInt(P) then Exit;
+    if Header.srsSignature = 'NAME' then begin
+      if (Size <> 4) or not BaseID.IsNull then Exit;
+      BaseID := TwbFormID.FromCardinal(PCardinal(P)^);
+    end else if Header.srsSignature = 'DATA' then begin
+      if HaveTransform or (Size <> SizeOf(aLeaves.Transform)) then Exit;
+      Move(P^, aLeaves.Transform, Size);
+      HaveTransform := True;
+    end else if Header.srsSignature = 'XSCL' then begin
+      if HaveScale or (Size <> SizeOf(Single)) then Exit;
+      Move(P^, aLeaves.Scale, Size);
+      HaveScale := True;
+    end else if (Header.srsSignature = 'XXXX') or (Header.srsSignature = 'XESP') or
+                (Header.srsSignature = 'XLKR') or (Header.srsSignature = 'EDID') then Exit;
+    Inc(P, Size);
+  end;
+  if not HaveTransform or BaseID.IsNull then Exit;
+  // Leave malformed/sentinel values and exotic links to the normal reader.
+  for var i := 0 to 5 do
+    if (PCardinal(@aLeaves.Transform[i])^ and $7FFFFFFF) >= $7F7FFFFF then Exit;
+  if (PCardinal(@aLeaves.Scale)^ and $7FFFFFFF) >= $7F7FFFFF then Exit;
+  aLeaves.Base := aRecord._File.RecordByFormID[BaseID, True, aRecord.MastersUpdated];
+  Result := Assigned(aLeaves.Base);
 end;
 
 function wbTryMaterializeExistingMembers(const aRecord: IwbMainRecord;

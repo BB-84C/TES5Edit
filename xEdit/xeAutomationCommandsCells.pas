@@ -55,6 +55,7 @@ uses
   wbLoadOrder,
   xeAutomationHostCli,
   wbImplementation,
+  wbDefinitionsCommon,
   wbDefinitionsSignatures,
   xeAutomationDataLookup,
   xeAutomationErrors,
@@ -1028,8 +1029,28 @@ var
   lFormID, lSignature, lBaseFormID, lXlkr: string;
   lScale: Double;
   lXrds, lFadeElement: IwbElement;
-  lIsLightBase: Boolean;
+  lIsLightBase, lSimple: Boolean;
+  lLeaves: TwbPlacementLeaves;
+  lPin: IwbContainerElementRef;
+
+  procedure WriteSimpleVector(const Obj: TJsonObject; const First: Integer);
+  const Axes: array[0..2] of string = ('x','y','z');
+  var Def: IwbStructDef; P: PByte; Value: Variant;
+  begin
+    // Use the same native float definitions (not an independent conversion
+    // or formatter) to preserve xEdit's degree normalization and precision.
+    Def := (wbPosRot as IwbStructDef).Members[First div 3] as IwbStructDef;
+    for var Axis := 0 to 2 do begin
+      P := @lLeaves.Transform[First + Axis];
+      Value := Def.Members[Axis].ToNativeValue(P, P + SizeOf(Single), ARef);
+      if VarIsNumeric(Value) then Obj.F[Axes[Axis]] := xeCellSafeFloat(Double(Value))
+      else Obj.F[Axes[Axis]] := 0.0;
+    end;
+    Obj.B['present'] := True;
+  end;
 begin
+  lSimple := Assigned(ACache) and not lIncludeLightRadius and wbTryReadPlacementLeaves(ARef, lLeaves);
+  if not lSimple and Assigned(ACache) then lPin := ARef as IwbContainerElementRef;
   lFormID := ARef.LoadOrderFormID.ToString(False);
   lSignature := ARef.Signature;
   if lWinning then begin
@@ -1039,10 +1060,12 @@ begin
     lRefObject.S['file'] := ARef._File.FileName;
   lRefObject.S['formId'] := lFormID;
   lRefObject.S['signature'] := lSignature;
-  if Trim(ARef.EditorID) <> '' then
-    lRefObject.S['editorId'] := ARef.EditorID;
-
-  lBase := ARef.BaseRecord;
+  if lSimple then lBase := lLeaves.Base
+  else begin
+    if Trim(ARef.EditorID) <> '' then
+      lRefObject.S['editorId'] := ARef.EditorID;
+    lBase := ARef.BaseRecord;
+  end;
   lBaseObject := lRefObject.O['base'];
   if Assigned(lBase) then begin
     if Assigned(ACache) and ACache.TryGetValue(lBase, lCached) then
@@ -1073,13 +1096,18 @@ begin
   if lBaseObject.S['model'] = '' then
     lBaseObject.S['modelLogical'] := '';
 
-  xeCellWriteVector(lRefObject.O['position'], ARef, 'Position');
-  xeCellWriteVector(lRefObject.O['rotation'], ARef, 'Rotation');
+  if lSimple then begin
+    WriteSimpleVector(lRefObject.O['position'], 0);
+    WriteSimpleVector(lRefObject.O['rotation'], 3);
+    lScale := lLeaves.Scale;
+  end else begin
+    xeCellWriteVector(lRefObject.O['position'], ARef, 'Position');
+    xeCellWriteVector(lRefObject.O['rotation'], ARef, 'Rotation');
+    lScale := 1.0;
+    if Assigned(xeCellChildByPath(ARef, 'XSCL')) then
+      lScale := xeCellElementFloat(xeCellChildByPath(ARef, 'XSCL'));
+  end;
   lRefObject.O['rotation'].S['unit'] := 'degrees';
-
-  lScale := 1.0;
-  if Assigned(xeCellChildByPath(ARef, 'XSCL')) then
-    lScale := xeCellElementFloat(xeCellChildByPath(ARef, 'XSCL'));
   lRefObject.F['scale'] := xeCellSafeFloat(lScale);
 
   if lIncludeLightRadius then begin
@@ -1127,12 +1155,13 @@ begin
   lRefObject.B['deleted'] := ARef.IsDeleted;
   if lWinning then begin
     lRefObject.L['flags'] := ARef.Flags._Flags;
-    xeCellWriteEnableParent(ARef, lRefObject);
+    if not lSimple then xeCellWriteEnableParent(ARef, lRefObject);
   end;
 
-  lXlkr := xeCellSafePathValue(ARef, 'XLKR');
-  if lXlkr <> '' then
-    lRefObject.S['xlkr'] := lXlkr;
+  if not lSimple then begin
+    lXlkr := xeCellSafePathValue(ARef, 'XLKR');
+    if lXlkr <> '' then lRefObject.S['xlkr'] := lXlkr;
+  end;
 
   if Assigned(ACell) then begin
     lRefObject.O['cell'].S['file'] := ACell._File.FileName;

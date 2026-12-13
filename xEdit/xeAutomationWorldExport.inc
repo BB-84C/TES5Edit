@@ -129,10 +129,7 @@ var
   end;
 
   procedure Place(const Ref, Cell: IwbMainRecord; Persistent: Boolean);
-  var Keep: IwbContainerElementRef;
   begin
-    // Pin initialized members through all DATA/XSCL/XLKR/XESP reads.
-    Keep := Ref as IwbContainerElementRef;
     RefRow.Clear;
     xeCellWritePlacement(RefRow, Ref, Cell, True, False, Cache);
     if Persistent and Limited then begin
