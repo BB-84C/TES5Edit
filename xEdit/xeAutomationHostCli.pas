@@ -10,6 +10,9 @@ unit xeAutomationHostCli;
 
 interface
 
+uses JsonDataObjects;
+
+function xeAutomationSerializeResponse(const AResponse: TJsonObject): string;
 function xeAutomationTryRunCli(out AExitCode: Integer): Boolean;
 function xeAutomationExecuteRequestText(const aRequestText: string): string; overload;
 function xeAutomationExecuteRequestText(const aRequestText: string; out aSucceeded: Boolean): string; overload;
@@ -20,7 +23,6 @@ implementation
 uses
   System.IOUtils,
   SysUtils,
-  JsonDataObjects,
   wbInterface,
   // The one-shot host stays linked only to stateless commands. Loaded-data groups
   // are registered later from serve-mode startup once the live session is loaded.

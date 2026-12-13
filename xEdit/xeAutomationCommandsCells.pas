@@ -50,6 +50,10 @@ uses
   Math,
   Variants,
   Windows,
+  System.Hash,
+  wbCommandLine,
+  wbLoadOrder,
+  xeAutomationHostCli,
   wbImplementation,
   wbDefinitionsSignatures,
   xeAutomationDataLookup,
@@ -1013,11 +1017,14 @@ begin
   lData.B['oppositeOfParent'] := (lFlags and 1) <> 0;
 end;
 
+type
+  TxeBaseCache = TObjectDictionary<IwbMainRecord, TJsonObject>;
+
 procedure xeCellWritePlacement(const lRefObject: TJsonObject; const ARef, ACell: IwbMainRecord;
-  const lWinning, lIncludeLightRadius: Boolean);
+  const lWinning, lIncludeLightRadius: Boolean; const ACache: TxeBaseCache = nil);
 var
   lBase: IwbMainRecord;
-  lBaseObject: TJsonObject;
+  lBaseObject, lCached: TJsonObject;
   lFormID, lSignature, lBaseFormID, lXlkr: string;
   lScale: Double;
   lXrds, lFadeElement: IwbElement;
@@ -1038,15 +1045,20 @@ begin
   lBase := ARef.BaseRecord;
   lBaseObject := lRefObject.O['base'];
   if Assigned(lBase) then begin
-    lBaseFormID := lBase.LoadOrderFormID.ToString(False);
-    lBaseObject.S['file'] := lBase._File.FileName;
-    lBaseObject.S['formId'] := lBaseFormID;
-    lBaseObject.S['signature'] := lBase.Signature;
-    if Trim(lBase.EditorID) <> '' then
-      lBaseObject.S['editorId'] := lBase.EditorID;
-    lBaseObject.S['model'] := xeCellModelPath(lBase);
-    if lBaseObject.S['model'] <> '' then
-      lBaseObject.S['modelLogical'] := xeCellLogicalModelPath(lBaseObject.S['model']);
+    if Assigned(ACache) and ACache.TryGetValue(lBase, lCached) then
+      lBaseObject.Assign(lCached)
+    else begin
+      lBaseFormID := lBase.LoadOrderFormID.ToString(False);
+      lBaseObject.S['file'] := lBase._File.FileName;
+      lBaseObject.S['formId'] := lBaseFormID;
+      lBaseObject.S['signature'] := lBase.Signature;
+      if Trim(lBase.EditorID) <> '' then
+        lBaseObject.S['editorId'] := lBase.EditorID;
+      lBaseObject.S['model'] := xeCellModelPath(lBase);
+      if lBaseObject.S['model'] <> '' then
+        lBaseObject.S['modelLogical'] := xeCellLogicalModelPath(lBaseObject.S['model']);
+      if Assigned(ACache) then ACache.Add(lBase, lBaseObject.Clone as TJsonObject);
+    end;
   end else begin
     // Unresolved base: report the raw link so callers can still see it in the cell.
     try
@@ -1370,7 +1382,10 @@ begin
   end;
 end;
 
-function xeAutomationWorldLargeReferences(const AArgs: TJsonObject): TJsonObject;
+type
+  TxeLargePlacement = reference to procedure(const Row: TJsonObject; const Winner: IwbMainRecord);
+
+function xeCellLargeReferences(const AArgs: TJsonObject; const Visit: TxeLargePlacement): TJsonObject;
 var
   lFile: IwbFile;
   lWorld, lMaster: IwbMainRecord;
@@ -1435,8 +1450,9 @@ var
         Continue;
       for k := 0 to Pred(lRefs.ElementCount) do begin
         Inc(lTotal);
-        if (lTotal <= lOffset) or (lRows.Count >= lLimit) then
+        if not Assigned(Visit) and ((lTotal <= lOffset) or (lRows.Count >= lLimit)) then
           Continue;
+        lRefWinner := nil;
         lEntry := lRefs.Elements[k];
         lFromX := xeCellReadCoord(xeCellChildByPath(lEntry, 'X'), 'RNAM source X');
         lFromY := xeCellReadCoord(xeCellChildByPath(lEntry, 'Y'), 'RNAM source Y');
@@ -1466,6 +1482,10 @@ var
           end;
         end else if lIncludeReferences then
           lRow.Values['reference'] := Null;
+        if Assigned(Visit) then begin
+          Visit(lRow, lRefWinner);
+          lRows.Clear;
+        end;
       end;
     end;
     lCarrierInfo.I['matchingRows'] := lTotal - lBefore;
@@ -1534,6 +1554,13 @@ begin
     raise;
   end;
 end;
+
+function xeAutomationWorldLargeReferences(const AArgs: TJsonObject): TJsonObject;
+begin
+  Result := xeCellLargeReferences(AArgs, nil);
+end;
+
+{$I xeAutomationWorldExport.inc}
 
 type
   TxeCellCount = record
@@ -1674,6 +1701,7 @@ end;
 
 procedure xeAutomationRegisterCellCommands;
 begin
+  xeAutomationRegisterCommand('world.export_placements', xeAutomationWorldExportPlacements);
   xeAutomationRegisterCommand('world.cell_summary', xeAutomationWorldCellSummary);
   xeAutomationRegisterCommand('cell.references', xeAutomationCellReferences);
   xeAutomationRegisterCommand('world.large_references', xeAutomationWorldLargeReferences);
