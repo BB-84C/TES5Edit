@@ -888,6 +888,34 @@ records return an explicitly empty `parents: []` when requested. If
 - `ordering: "nearest-first"`
 - `relationKey: "parents"`
 
+## 0.47.1 — Count CELL rosters and read RNAM placements directly
+
+`world.cell_summary {file, interior?, sort?, offset?, limit?}` is a read-only
+census of CELLs physically present in the addressed plugin. Omit `interior`
+for both kinds, pass `true` for the top-level CELL group only, or `false` for
+cells under WRLD (including world persistent cells without XCLC). Winners are
+resolved from the live load order. Counts use the same merged child groups,
+reparenting and FormID deduplication as `cell.references`; they include deleted
+and disabled rows, not just drawable objects. No reverse-reference build is
+required. No roster is cached across commands or edits.
+
+Each item of `cells` carries `formId`, `editorId`, `interior`, `refr`, `achr`
+and `total` (REFR + ACHR); `sourceFile` is present if the winner is in another
+plugin, and `deleted:true` denotes a deleted cell. Top-level `total` is the
+filtered CELL count before pagination. `offset` is zero-based, `limit` is
+1–16000 (default 2000). `sort:'formId'` is the default; `sort:'count'` sorts by
+descending total and ascending FormID for ties. Use `truncated` and `nextOffset`
+to continue. Example: `{file:'Starfield.esm',interior:true,sort:'count',limit:10}`.
+Capability: `supports.worldCellSummary`.
+
+`world.large_references` accepts optional Boolean `includeReferences`. When true,
+`rows[].reference` holds the winning placement using the `cell.references`
+serializer, including the reference's origin and winning file, base and model,
+position, degree rotation, scale, flags, deleted and initially-disabled state,
+and parent CELL when available. Unresolved references are null. Carrier order,
+coverage/source grid, requested pagination and omitted/false output are unchanged.
+Capability: `supports.worldLargeReferencePlacements`.
+
 ## 0.47 — LAND winners and canonical texture identity
 
 `terrain.land_layers` now defaults to `winning:true`, independent of the
