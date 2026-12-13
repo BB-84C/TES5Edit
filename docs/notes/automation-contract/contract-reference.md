@@ -901,9 +901,11 @@ final LF. The artifact is a snapshot, not a live binding; export again after edi
 
 **Output contract.** `out` is an existing absolute local directory, not a file.
 A host must launch the daemon with `-automation-export-root:<directory>`; the
-MCP launcher uses `BGS_XEDIT_EXPORT_ROOT` or the existing `.dsh/artifacts`
-directory under its configured `BGS_XEDIT_MO2_WORKSPACE_ROOT`. Without a root
-the command fails closed. Output stays within that root, outside game Data;
+MCP launcher reads only an explicitly configured `BGS_XEDIT_EXPORT_ROOT`.
+The xEdit and scene hosts share this dedicated runtime directory. Create a
+unique child directory per request and pass it as `out`; its creator owns
+cleanup, e.g. when closing a scene. Do not use the evidence or release tree
+as the runtime root. Without a root the command fails closed. Output stays within that root, outside game Data;
 network paths, drive roots, traversal, reparse points and paths longer than
 190 characters are rejected. The daemon picks a unique `placements-<UUID>.ndjson`
 name and publishes it only after a successful write; no overwrite option. Provide
