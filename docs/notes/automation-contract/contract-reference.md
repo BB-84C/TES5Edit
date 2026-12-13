@@ -888,6 +888,70 @@ records return an explicitly empty `parents: []` when requested. If
 - `ordering: "nearest-first"`
 - `relationKey: "parents"`
 
+## 0.50 — Export an indexed world terrain snapshot
+
+`world.export_terrain {worldspace, out, grid?, includeGrass?}` accepts a
+load-order WRLD FormID string, e.g. `"0000003C"`. Alternatively use the same
+`{file, formId, out, grid?, includeGrass?}` locator as `world.export_placements`.
+The locator forms are mutually exclusive. Omit `grid` for the whole world;
+`[minX,minY,maxX,maxY]` is inclusive and signed 16-bit. `includeGrass` is a
+boolean, default false. `supports.worldExportTerrain` covers TES5/SSE and
+Fallout 4. Starfield BTD is not LAND and returns `unsupported_game_mode`.
+
+This is a read-only snapshot of the current in-memory winners. CELL and LAND
+resolve independently, including inherited landscapes and unsaved overrides.
+Nothing is saved to a plugin. The 0.48 export-root and lifetime rules apply:
+create a unique existing `out` directory under the explicitly configured
+`BGS_XEDIT_EXPORT_ROOT`, outside Data. The producer picks a fresh
+`terrain-<UUID>.bin`, rejects reparse/traversal paths, and publishes only on
+success. The caller removes its own export when finished. The pipe receipt is
+`{schema,path,bytes,sha256,indexOffset,cells,lands,heights,layers,alphaLayers,elapsedMs}`;
+`sha256` covers the entire file including the last LF. `heights` and
+`alphaLayers` count matrices, not scalar values. Do not pass the file through a
+text decoder or load the binary arrays through the control pipe.
+
+**On disk: `xedit-world-terrain/v1`.** Offsets are absolute zero-based byte
+positions; lengths are bytes. JSON lines use UTF-8, no BOM, LF termination.
+
+1. The first line is `type:"header"`: schema, file, worldspace, editorId,
+   optional grid, cellSize, includeGrass, encoding (`float32-le`), units (`BU`
+   for heights), order, heightSide (33) and alphaSide (17). Both matrices
+   are row-major, south to north, west to east within each row. Binary
+   segments follow immediately, with no separator or alignment padding.
+2. Seek to receipt `indexOffset`. Read one JSON line (`type:"index"`), then
+   the final `type:"end"` line with indexOffset and the five counts. Without
+   the receipt, the final LF-terminated line names the index. Do not scan
+   through the binary looking for newline characters. The index may be many
+   megabytes. Validate that every segment ends at or before `indexOffset`.
+3. `index.cells[]` contains one row per live, gridded CELL, deduplicated by
+   load-order FormID. `grid:[x,y]` alone is **not** unique; keep multiple CELLs
+   at the same coordinates. No synthetic cells are created for empty space.
+   `cell` and `water` have the same meaning as `terrain.land_layers` with
+   `includeWater:true`, including the WRLD default and LOD height and sentinel
+   state. A CELL without LAND has `landPresent:false`, `reason:"land_not_found"`,
+   `hasHeights:false`, empty `layers`, and `byteLength:0`. Missing height
+   data on an existing LAND is separately represented by `hasHeights:false`.
+4. For LAND rows, `locator` identifies the winning LAND file and FormID.
+   `flags` and ordered `layers[]` match `terrain.land_layers`. Read the
+   contiguous payload using `byteOffset,byteLength`. `payloadSHA256` covers
+   these binary bytes only; include layer and water metadata when comparing
+   cells for incremental updates. If `hasHeights`, the first 4,356 bytes at
+   `heightOffset` are 1,089 **decoded world heights**. Do not integrate them
+   again. The VHGT anchor starts at `8 * offset`; add the first signed-byte
+   delta of each row (times eight) to the preceding row's start, then integrate
+   the remaining 32 deltas along that row.
+5. `kind:"base"` (BTXT) has no opacity bytes. Every `kind:"alpha"` (ATXT)
+   stores exactly 1,156 bytes at `alphaOffset`: 289 float32 samples from its
+   quadrant, indexed `y*17+x`. Sparse VTXT positions not present are zero;
+   `hasVtxt:false` distinguishes an absent subrecord. Values match unpacking
+   the default `terrain.land_layers` VTXT hex projection in that same session.
+   Each cell's length is therefore `4356*hasHeights + 1156*alphaLayerCount`.
+   Use `quadrant`, `layer`, `layerIndex`, `texture.canonicalFormId` and
+   `texture.sourceFile`; never interpret a file-local `texture.formId` prefix
+   as a load-order identity. With `includeGrass:true`, look up the canonical
+   texture ID in `index.grass.ltex` and its referenced IDs in `index.grass.gras`.
+   These deduplicated author data are references, not generated grass placements.
+
 ## 0.49 — Edit TES5/SSE and Fallout 4 LAND in memory
 
 `supports.terrainOwnedEdit` is true only on a consented `stock-owned-edit`
