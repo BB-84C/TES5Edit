@@ -165,9 +165,8 @@ var
 begin
   if not Assigned(AElement) then
     Exit;
-  // FormID subrecords expose the raw load-order FormID as an integer native value and the
-  // linked record through LinksTo; EditValue carries the "[LTEX:...]" decoration, so prefer
-  // the plain hex FormID and keep the editor id beside it.
+  // Preserve the legacy native value. Its prefix can be local to the LAND
+  // plugin's masters: this is not the canonical load-order identity.
   try
     lValue := AElement.NativeValue;
   except
@@ -376,7 +375,7 @@ begin
   ARow.B['fitToSlope'] := (lRawFlags and $04) <> 0;
 end;
 
-procedure xeTerrainCollectGrass(const ATexture: TJsonObject; const ALink: IwbElement;
+procedure xeTerrainWriteTexture(const ATexture: TJsonObject; const ALink: IwbElement;
   const AGrass: TJsonObject);
 var
   lLtex, lGras: IwbMainRecord;
@@ -386,12 +385,14 @@ var
   lRefs: TJsonArray;
   i: Integer;
 begin
+  xeTerrainWriteFormIDRef(ATexture, ALink);
   lTextureID := xeTerrainGrassLink(ALink, LTEX, lLtex);
-  if lTextureID = '' then begin
-    ATexture.O['canonicalFormId'] := nil;
-    Exit;
-  end;
-  ATexture.S['canonicalFormId'] := lTextureID;
+  if lTextureID = '' then ATexture.Values['canonicalFormId'] := Null
+  else ATexture.S['canonicalFormId'] := lTextureID;
+  if not Assigned(lLtex) then ATexture.Values['sourceFile'] := Null;
+  xeTerrainWriteGrassStatus(ATexture, lLtex);
+  // Only the deduplicated GNAM/GRAS expansion depends on includeGrass.
+  if not Assigned(AGrass) or (lTextureID = '') then Exit;
   lTextures := AGrass.O['ltex'];
   if lTextures.Contains(lTextureID) then
     Exit;
@@ -425,10 +426,7 @@ begin
   ATarget.I['layerIndex'] := ALayerIndex;
   ATarget.S['kind'] := AKind;
   lElement := xeTerrainChildByPath(AHeader, 'Texture');
-  if Assigned(lElement) then
-    xeTerrainWriteFormIDRef(ATarget.O['texture'], lElement);
-  if Assigned(AGrass) then
-    xeTerrainCollectGrass(ATarget.O['texture'], lElement, AGrass);
+  xeTerrainWriteTexture(ATarget.O['texture'], lElement, AGrass);
   lElement := xeTerrainChildByPath(AHeader, 'Quadrant');
   if Assigned(lElement) then begin
     ATarget.I['quadrant'] := xeTerrainElementInt64(lElement);
@@ -767,14 +765,14 @@ function xeAutomationTerrainLandLayers(const AArgs: TJsonObject): TJsonObject;
 var
   lFile: IwbFile;
   lWorld, lCell, lLand, lCandidate: IwbMainRecord;
-  lGrid, lWaterMin, lWaterMax: TwbGridCell;
-  lWaterCells: TDynMainRecords;
-  lWaterX, lWaterY: Integer;
+  lGrid, lGridMin, lGridMax: TwbGridCell;
+  lGridCells: TDynMainRecords;
+  lCellX, lCellY: Integer;
   lFound: Boolean;
   lMinX, lMinY, lMaxX, lMaxY, lCellCount, lMaxCells, lDecodedLimit, lX, lY: Integer;
   lAlphaMode: TxeTerrainAlphaMode;
-  lAlphaText, lFileId: string;
-  lIncludeHeight, lIncludeWater, lIncludeGrass: Boolean;
+  lAlphaText, lFileId, lHeightKey: string;
+  lIncludeHeight, lIncludeWater, lIncludeGrass, lWinning: Boolean;
   lCells, lMissing: TJsonArray;
   lCellObject, lGrass, lUnits: TJsonObject;
 
@@ -791,7 +789,7 @@ var
       lRow.O['cell'].S['editorId'] := ACell.EditorID;
     if lIncludeWater then begin
       lRow.B['landPresent'] := Assigned(ALand);
-      xeCellWriteWater(lRow.O['water'], ACell, lWorld, True);
+      xeCellWriteWater(lRow.O['water'], ACell, lWorld, lWinning);
     end;
     if Assigned(ALand) then
       xeTerrainWriteLand(lRow, ALand, lAlphaMode, lDecodedLimit, lIncludeHeight, lGrass);
@@ -871,8 +869,14 @@ begin
   end;
 
   xeTerrainRejectUnknownArgs(AArgs, ['file', 'formId', 'gridMin', 'gridMax', 'maxCells',
-    'alpha', 'alphaLimit', 'includeHeight', 'includeHeights', 'heights', 'includeWater', 'includeGrass']);
+    'alpha', 'alphaLimit', 'includeHeight', 'includeHeights', 'heights', 'includeWater', 'includeGrass', 'winning']);
 
+  lWinning := True;
+  if AArgs.Contains('winning') then begin
+    if AArgs.Types['winning'] <> jdtBool then
+      raise xeAutomationInvalidRequest('Automation terrain.land_layers winning must be a boolean');
+    lWinning := AArgs.B['winning'];
+  end;
   lIncludeGrass := False;
   if AArgs.Contains('includeGrass') then begin
     if AArgs.Types['includeGrass'] <> jdtBool then
@@ -889,24 +893,24 @@ begin
       raise xeAutomationInvalidRequest('Automation terrain.land_layers includeWater must be a boolean');
     lIncludeWater := AArgs.B['includeWater'];
   end;
-  if lIncludeWater then begin
-    xeCellRequireWaterSupport;
-    lWaterMin.x := lMinX;
-    lWaterMin.y := lMinY;
-    lWaterMax.x := lMaxX;
-    lWaterMax.y := lMaxY;
-    xeCellCollectWinningGridRange(lWorld, lWaterMin, lWaterMax, lWaterCells);
+  if lIncludeWater then xeCellRequireWaterSupport;
+  if lWinning then begin
+    lGridMin.x := lMinX;
+    lGridMin.y := lMinY;
+    lGridMax.x := lMaxX;
+    lGridMax.y := lMaxY;
+    xeCellCollectWinningGridRange(lWorld, lGridMin, lGridMax, lGridCells);
   end;
 
   lIncludeHeight := False;
   // Accept the singular and the two common plural spellings: an ignored switch here silently
   // produced height-less replies for consumers that guessed a different name.
-  for lAlphaText in ['includeHeight', 'includeHeights', 'heights'] do
-    if AArgs.Contains(lAlphaText) then begin
-      if AArgs.Types[lAlphaText] <> jdtBool then
+  for lHeightKey in ['includeHeight', 'includeHeights', 'heights'] do
+    if AArgs.Contains(lHeightKey) then begin
+      if AArgs.Types[lHeightKey] <> jdtBool then
         raise xeAutomationInvalidRequest(Format(
-          'Automation terrain.land_layers %s must be a boolean', [lAlphaText]));
-      lIncludeHeight := AArgs.B[lAlphaText];
+          'Automation terrain.land_layers %s must be a boolean', [lHeightKey]));
+      lIncludeHeight := AArgs.B[lHeightKey];
     end;
 
   Result := TJsonObject.Create;
@@ -916,7 +920,8 @@ begin
     if Trim(lWorld.EditorID) <> '' then
       Result.O['worldspace'].S['editorId'] := lWorld.EditorID;
     if lIncludeWater and (wbGameMode = gmSF1) then
-      xeCellWriteStarfieldWorldWater(Result.O['worldspace'], lWorld, True);
+      xeCellWriteStarfieldWorldWater(Result.O['worldspace'], lWorld, lWinning);
+    Result.B['winning'] := lWinning;
     with Result.O['gridRange'] do begin
       A['min'].Add(lMinX);
       A['min'].Add(lMinY);
@@ -949,38 +954,41 @@ begin
       for lX := lMinX to lMaxX do begin
         lGrid.x := lX;
         lGrid.y := lY;
-        if lIncludeWater then begin
-          lFound := False;
-          for lCandidate in lWaterCells do
-            if xeCellGridCoord(lCandidate, lWaterX, lWaterY) and
-               (lWaterX = lX) and (lWaterY = lY) then begin
-              WriteCell(lCandidate.MasterOrSelf.HighestOverrideOrSelf[High(Integer)], FindLand(lCandidate));
+        lFound := False;
+        lCell := nil;
+        if lWinning then begin
+          // Resolve CELL and LAND independently: a later CELL can carry only
+          // metadata while a different plugin supplies the winning landscape.
+          for lCandidate in lGridCells do begin
+            var lWinner := lCandidate.MasterOrSelf.HighestOverrideOrSelf[High(Integer)];
+            if lWinner.IsDeleted then Continue;
+            if not xeCellGridCoord(lWinner, lCellX, lCellY) and
+               not xeCellGridCoord(lCandidate, lCellX, lCellY) then Continue;
+            if (lCellX <> lX) or (lCellY <> lY) then Continue;
+            lCell := lWinner;
+            lLand := FindLand(lCandidate);
+            if not Assigned(lLand) and not lIncludeWater then Continue;
+            WriteCell(lCell, lLand);
+            lFound := True;
+          end;
+        end else begin
+          // Legacy control: only the physical grid in the addressed WRLD.
+          lCell := lWorld.ChildByGridCell[lGrid];
+          if Assigned(lCell) then begin
+            lLand := lCell.ChildBySignature[LAND];
+            if Assigned(lLand) or lIncludeWater then begin
+              WriteCell(lCell, lLand);
               lFound := True;
             end;
-          if lFound then
-            Continue;
+          end;
         end;
-        lCell := lWorld.ChildByGridCell[lGrid];
-        if not Assigned(lCell) then begin
+        if not lFound then begin
           lCellObject := lMissing.AddObject;
           lCellObject.A['grid'].Add(lX);
           lCellObject.A['grid'].Add(lY);
-          lCellObject.S['reason'] := 'cell_not_found';
-          Continue;
+          if Assigned(lCell) then lCellObject.S['reason'] := 'land_not_found'
+          else lCellObject.S['reason'] := 'cell_not_found';
         end;
-        if lIncludeWater then begin
-          lLand := FindLand(lCell.MasterOrSelf);
-          lCell := lCell.MasterOrSelf.HighestOverrideOrSelf[High(Integer)];
-        end else
-          lLand := lCell.ChildBySignature[LAND];
-        if (not lIncludeWater) and (not Assigned(lLand)) then begin
-          lCellObject := lMissing.AddObject;
-          lCellObject.A['grid'].Add(lX);
-          lCellObject.A['grid'].Add(lY);
-          lCellObject.S['reason'] := 'land_not_found';
-          Continue;
-        end;
-        WriteCell(lCell, lLand);
       end;
     Result.I['cellCount'] := lCells.Count;
     Result.I['missingCount'] := lMissing.Count;

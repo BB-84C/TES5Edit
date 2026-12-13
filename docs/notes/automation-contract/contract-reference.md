@@ -888,6 +888,30 @@ records return an explicitly empty `parents: []` when requested. If
 - `ordering: "nearest-first"`
 - `relationKey: "parents"`
 
+## 0.47 — LAND winners and canonical texture identity
+
+`terrain.land_layers` now defaults to `winning:true`, independent of the
+water and grass switches. It resolves the winning CELL and LAND separately;
+a metadata-only CELL override need not contain the winning LAND. Set
+`winning:false` to inspect the addressed WRLD's own physical grid instead.
+The result echoes `winning`. `includeWater:true` still adds water metadata
+and can include a water-only CELL without a LAND. `alphaMode` echoes the
+actual alpha format, not the name of a height option.
+
+Every layer's `texture` now includes `canonicalFormId`, winning `sourceFile`
+and `status` (`resolved`, `deleted` or `unresolved`) without opting into
+`includeGrass`. A missing identity or source is null. `texture.formId` is
+retained as the legacy raw field; its prefix can be a **file-local master
+index**. Use `canonicalFormId` and `sourceFile` for follow-up reads of a
+resolved LTEX, including a light plugin. `winning:false` controls physical
+LAND selection, not the load-order namespace used for LTEX metadata.
+
+Check `supports.terrainLandWinning` before passing `winning`, and
+`supports.terrainCanonicalTexture` before relying on these fields by default.
+On 0.41–0.46 request `includeWater:true` to follow LAND winners, and on
+supported games `includeGrass:true` to get canonical texture IDs and the
+`grass.ltex` source table. Do not send an unknown switch to an older daemon.
+
 ## 0.46 — Read an actor's appearance graph in one command
 
 `actor.appearance {file, formId}` is a read-only query for TES5/SSE, Fallout 4
