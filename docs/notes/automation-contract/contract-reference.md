@@ -888,6 +888,46 @@ records return an explicitly empty `parents: []` when requested. If
 - `ordering: "nearest-first"`
 - `relationKey: "parents"`
 
+## 0.49 — Edit TES5/SSE and Fallout 4 LAND in memory
+
+`supports.terrainOwnedEdit` is true only on a consented `stock-owned-edit`
+session started by a matching launcher with the private Stock marker. `file`
+is an already-created, unsaved **output patch**, not the master. Both commands
+resolve winning landscape data, create a deep LAND override if necessary and
+never save. Specify `worldspace` as a load-order WRLD ID and `cell` as grid
+`[x,y]`; e.g. `file:'Preview.esp',worldspace:'0000003C',cell:[4,-12]`.
+An ordinary MO2 edit session or a Stock read-only session is insufficient.
+Starfield's BTD terrain is not a LAND; the writes return `unsupported_game_mode`.
+
+* `terrain.set_heights {file,worldspace,cell,heights,alignEdges?}` takes
+  33 south-to-north rows of 33 west-to-east world heights in BU. The first
+  point selects an exactly representable f32 anchor and signed-byte offset.
+  Other points are signed-byte deltas in steps of eight from the preceding
+  point, or from the preceding row's starting height at column zero. Moving
+  the anchor cannot make a nonintegral or out-of-range interior delta fit;
+  those inputs fail before copying. A changed shared edge must match the
+  neighbour; all conflicts are listed under `details.conflicts`. Pre-existing
+  mismatches on untouched points remain unchanged and are listed in `warnings`.
+  `alignEdges:true` instead adjusts this cell to the neighbour and lists the
+  adjustments in `aligned`; conflicting neighbours at a corner still fail.
+  Neighbouring LANDs are never modified. Read `terrain.land_layers` with
+  `includeHeight:true` and integrate `height.rows` with `height.offset` as
+  above. On all routes the offset now retains its stored f32 precision.
+* `terrain.paint_layer {file,worldspace,cell,quadrant,ltex,alpha}` accepts a
+  quadrant number 0..3, a load-order LTEX ID and a 17-by-17 matrix of exact
+  float32 opacities from 0 to 1. The LTEX defining file must be present in
+  the patch's masters. A unique matching ATXT is repainted; otherwise a new
+  ATXT uses a free layer number in 0..7. Full or ambiguous quadrants fail
+  explicitly. A zero matrix clears coverage but retains the layer. Read with
+  `alpha:'decoded'` and match `layerIndex` to `alpha[].entries`, whose
+  positions are `row * 17 + column`. `layer.texture.canonicalFormId` is the
+  LTEX identity, not a plugin-local prefix.
+
+Both replies contain `worldspace`, `affected[]` (grid, CELL and LAND IDs,
+previous and winning LAND source files), `dirty` and `verified` sample count.
+The paint reply also identifies the layer, texture and whether it was created.
+These are LAND edits, not edits to any external BTD, LOD or precombined data.
+
 ## 0.48 — Export winning world placements as indexed NDJSON
 
 `world.export_placements {file, formId, out, grid?}` takes the **WRLD** locator

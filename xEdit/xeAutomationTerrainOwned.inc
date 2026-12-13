@@ -144,12 +144,17 @@ begin
   finally H.Free end;
 end;
 
-procedure xeTerrainValidateEdges(const E: TxeTerrainEdit; const Heights: TxeTerrainHeights);
-var Grid: TwbGridCell; Owner, Other: IwbMainRecord; H: TxeTerrainHeights;
-    X, Y, NX, NY: Integer;
+procedure xeTerrainValidateEdges(const E: TxeTerrainEdit; const Original: TxeTerrainHeights;
+  var Heights: TxeTerrainHeights; const Details: TJsonObject; Align: Boolean);
+var Grid: TwbGridCell; Owner, Other: IwbMainRecord; H, Edges: TxeTerrainHeights;
+    X, Y, NX, NY: Integer; Seen: array[0..32,0..32] of Boolean;
+    Issue: TJsonObject;
 begin
-  // An isolated edit may not tear a shared boundary. Do not silently spread
-  // a change into neighbouring cells, or quantize the user's input to fit.
+  // Do not reject an unrelated interior edit over an existing authored seam.
+  // Alignment only changes this patch's edge; adjacent LANDs stay untouched.
+  FillChar(Seen,SizeOf(Seen),0);
+  Details.A['warnings'].Clear;
+  Details.A['aligned'].Clear;
   for var Side := 0 to 3 do begin
     Grid := E.Grid;
     case Side of
@@ -166,10 +171,30 @@ begin
         2: begin Y:=0; NY:=32 end;
         3: begin Y:=32; NY:=0 end;
       end;
-      if Heights[Y,X] <> H[NY,NX] then
-        raise xeAutomationStateConflict(Format('Height at [%d,%d] must match adjacent grid [%d,%d]: %g',
-          [X,Y,Grid.x,Grid.y,H[NY,NX]]));
+      if Align and Seen[Y,X] and (Edges[Y,X] <> H[NY,NX]) then
+        Issue := Details.A['conflicts'].AddObject
+      else begin
+        Edges[Y,X] := H[NY,NX];
+        Seen[Y,X] := True;
+        if Heights[Y,X] = H[NY,NX] then Continue;
+        if Align then Issue := Details.A['aligned'].AddObject
+        else if Heights[Y,X] = Original[Y,X] then Issue := Details.A['warnings'].AddObject
+        else Issue := Details.A['conflicts'].AddObject;
+      end;
+      Issue.A['vertex'].Add(X); Issue.A['vertex'].Add(Y);
+      Issue.A['neighbor'].Add(Grid.x); Issue.A['neighbor'].Add(Grid.y);
+      Issue.F['original'] := Original[Y,X];
+      Issue.F['requested'] := Heights[Y,X];
+      Issue.F['neighborHeight'] := H[NY,NX];
+      if Align then Heights[Y,X] := H[NY,NX];
     end;
+  end;
+  if Details.Contains('conflicts') then begin
+    var First := Details.A['conflicts'].O[0];
+    raise ExeAutomationError.Create(xeAutomationErrorStateConflict,
+      Format('Conflicting edge vertices: %d. First [%d,%d] must match grid [%d,%d] at %g BU',
+        [Details.A['conflicts'].Count, First.A['vertex'].I[0],First.A['vertex'].I[1],
+         First.A['neighbor'].I[0],First.A['neighbor'].I[1],First.F['neighborHeight']]), Details);
   end;
 end;
 
@@ -200,12 +225,18 @@ function xeTerrainSetHeights(const Args: TJsonObject): TJsonObject;
 var Heights, Check: TxeTerrainHeights; Deltas: TxeTerrainDeltas;
     Offset: Single; Previous, Delta: Double;
 begin
-  xeTerrainRejectUnknownArgs(Args,['file','worldspace','cell','heights']);
+  xeTerrainRejectUnknownArgs(Args,['file','worldspace','cell','heights','alignEdges']);
+  if Args.Contains('alignEdges') and (Args.Types['alignEdges'] <> jdtBool) then
+    raise xeAutomationInvalidRequest('alignEdges must be boolean');
+  var Align := Args.Contains('alignEdges') and Args.B['alignEdges'];
   var E := xeTerrainPrepare(Args);
   var Matrix := xeTerrainMatrix(Args,'heights',33);
   xeTerrainDecode(E.Source,Check);
   for var Y := 0 to 32 do
     for var X := 0 to 32 do Heights[Y,X] := xeTerrainValue(Matrix.A[Y],X);
+  var Details := TJsonObject.Create;
+  try
+  xeTerrainValidateEdges(E,Check,Heights,Details,Align);
   // The only free parameter is the anchor (first delta). Prefer zero,
   // and search the valid signed range if a simple float32 cast loses bits.
   var Found := False;
@@ -229,7 +260,6 @@ begin
       Previous := Heights[Y,X];
     end;
   end;
-  xeTerrainValidateEdges(E,Heights);
   var R := xeTerrainOverride(E);
   xeTerrainWriteVHGT(R, Offset, Deltas);
   xeTerrainDecode(R,Check);
@@ -239,7 +269,11 @@ begin
   Result := xeTerrainReceipt(E,R);
   Result.F['offset'] := Offset;
   Result.I['verified'] := 1089;
-  Result.S['edges'] := 'matched-existing-neighbours';
+  Result.B['alignEdges'] := Align;
+  Result.A['warnings'].Assign(Details.A['warnings']);
+  Result.A['aligned'].Assign(Details.A['aligned']);
+  Result.B['neighborsModified'] := False;
+  finally Details.Free end;
 end;
 
 // Select by authored quadrant and resolved LTEX, never by file-local FormID
@@ -368,8 +402,24 @@ begin
         Seen[P] := True;
       end;
     finally Readback.Free end;
-    Result := xeTerrainReceipt(E,R);
-    xeTerrainWriteLayerHeader(Result.O['layer'],'alpha',Layers.IndexOf(Node),Header,nil);
+    // IndexOf reads physical order before a newly keyed ATXT has been
+    // sorted. Use the very same projection as the next terrain.land_layers.
+    var Projected := TJsonObject.Create;
+    try
+      xeTerrainWriteLand(Projected,R,tamNone,0,False,nil);
+      var Selected: TJsonObject := nil;
+      for var I := 0 to Pred(Projected.A['layers'].Count) do begin
+        var Row := Projected.A['layers'].O[I];
+        if (Row.S['kind']='alpha') and (Row.I['quadrant']=Q) and (Row.I['layer']=Layer) and
+           (Row.O['texture'].S['canonicalFormId']=T.LoadOrderFormID.ToString(False)) then begin
+          Selected := Row;
+          Break;
+        end;
+      end;
+      if not Assigned(Selected) then raise xeAutomationStateConflict('Painted layer not present in winning projection');
+      Result := xeTerrainReceipt(E,R);
+      Result.O['layer'].Assign(Selected);
+    finally Projected.Free end;
     Result.I['verified'] := 289;
     Result.B['created'] := Added;
     Result.S['zeroAlpha'] := 'retain-layer';

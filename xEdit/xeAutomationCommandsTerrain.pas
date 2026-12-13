@@ -85,12 +85,12 @@ end;
 
 // The generic float formatter rounds through a display precision factor;
 // even an integral VHGT offset of 39 can be read as 38.9999999015345. That
-// produces artificial cracks between grids. In an owned session use the real
-// f32 scalar leaves for terrain offsets and opacity, including in-memory edits.
-function xeTerrainStoredFloat(const E: IwbElement): Double;
+// breaks exact boundary checks. VHGT always uses the stored f32, including
+// in-memory edits. For opacity the owned edit route needs the same precision.
+function xeTerrainStoredFloat(const E: IwbElement; const AlwaysExact: Boolean = False): Double;
 var Data: IwbDataContainer; P: Pointer; V: Single;
 begin
-  if FindCmdLineSwitch('automation-stock-owned-edit') and Supports(E, IwbDataContainer, Data) then begin
+  if (AlwaysExact or FindCmdLineSwitch('automation-stock-owned-edit')) and Supports(E, IwbDataContainer, Data) then begin
     P := Data.DataBasePtr;
     if Assigned(P) and (NativeUInt(Data.DataEndPtr) = NativeUInt(P) + SizeOf(V)) then begin
       Move(P^,V,SizeOf(V));
@@ -622,7 +622,10 @@ begin
     if (lHex <> '') and (Length(lHex) >= (4 + 1089) * 2) then begin
       lBytes := xeTerrainHexToBytes(lHex);
       ATarget.S['layout'] := 'f32 offset, 1089 signed bytes (33x33, row = south->north), 3 unused';
-      ATarget.F['offset'] := xeTerrainSafeFloat(PSingle(@lBytes[0])^);
+      var Stored := PSingle(@lBytes[0])^;
+      if IsNaN(Stored) or IsInfinite(Stored) then
+        raise xeAutomationInvalidTarget('Non-finite VHGT offset');
+      ATarget.F['offset'] := Stored;
       ATarget.I['byteCount'] := Length(lBytes);
       ATarget.B['hasHeights'] := True;
       lRowsJson := ATarget.A['rows'];
@@ -640,7 +643,7 @@ begin
   end;
   lOffset := xeTerrainChildByPath(AVhgt, 'Offset');
   if Assigned(lOffset) then
-    ATarget.F['offset'] := xeTerrainStoredFloat(lOffset);
+    ATarget.F['offset'] := xeTerrainStoredFloat(lOffset,True);
   lRows := xeTerrainChildByPath(AVhgt, 'Height Data');
   if not Assigned(lRows) then
     Exit;
