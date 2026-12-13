@@ -42,12 +42,19 @@ type
   procedure xeAutomationWriteConflictChildStub(const ATarget: TJsonObject; const ARecord: IwbMainRecord;
     const AChild: TxeAutomationConflictChildSnapshot);
 
+const
+  // Above this byte size a container's Summary costs a full child enumeration (a Starfield
+  // CELL traversal table is 32k+ entries); such a container reports its byte size instead.
+  xeAutomationCheapSummaryMaxBytes = 64 * 1024;
+
+
 implementation
 
 uses
   TypInfo,
   SysUtils,
   xeAutomationErrors;
+
 
 function xeAutomationReadStringValue(const AArgs: TJsonObject; const AName, AFieldKind: string): string;
 begin
@@ -273,8 +280,21 @@ end;
 function xeAutomationElementHasChildren(const AElement: IwbElement): Boolean;
 var
   lContainer: IwbContainer;
+  lDataSize: Integer;
 begin
-  Result := Supports(AElement, IwbContainer, lContainer) and (lContainer.ElementCount > 0);
+  if not Supports(AElement, IwbContainer, lContainer) then
+    Exit(False);
+  // ElementCount materialises every entry. A large array does not need its count just to
+  // advertise that it can be descended into; the caller pages it on demand.
+  if AElement.ElementType in [etArray, etStruct, etStructChapter] then
+    try
+      lDataSize := AElement.GetDataSize;
+      if lDataSize > xeAutomationCheapSummaryMaxBytes then
+        Exit(True);
+    except
+      // A size that cannot be read falls through to the authoritative count.
+    end;
+  Result := lContainer.ElementCount > 0;
 end;
 
 function xeAutomationElementLocatorPath(const AElement: IwbElement): string;
@@ -289,6 +309,8 @@ var
   lValue: string;
   lSummary: string;
   lEditValue: string;
+  lDataSize: Integer;
+  lOmitSummary: Boolean;
 begin
   ATarget.S['kind'] := 'element';
   ATarget.S['elementType'] := GetEnumName(TypeInfo(TwbElementType), Ord(AElement.ElementType));
@@ -304,9 +326,28 @@ begin
   if lValue <> '' then
     ATarget.S['value'] := lValue;
 
-  lSummary := xeAutomationBoundedText(AElement.Summary);
-  if (lSummary <> '') and not SameText(lSummary, lValue) then
-    ATarget.S['summary'] := lSummary;
+  // A variable-size array computes its Summary by enumerating every entry (a Starfield
+  // CELL traversal table is 32k+ entries). That single field is the difference between a
+  // two-second reply and a minute-long one, so a large container reports its byte size
+  // instead and leaves the count to an explicit, paged elements.children call.
+  lOmitSummary := False;
+  lDataSize := 0;
+  if AElement.ElementType in [etArray, etStruct, etStructChapter] then
+    try
+      lDataSize := AElement.GetDataSize;
+      lOmitSummary := lDataSize > xeAutomationCheapSummaryMaxBytes;
+    except
+      lOmitSummary := False;
+    end;
+
+  if lOmitSummary then begin
+    ATarget.B['summaryOmitted'] := True;
+    ATarget.I['dataSize'] := lDataSize;
+  end else begin
+    lSummary := xeAutomationBoundedText(AElement.Summary);
+    if (lSummary <> '') and not SameText(lSummary, lValue) then
+      ATarget.S['summary'] := lSummary;
+  end;
 
   lEditValue := xeAutomationBoundedText(AElement.EditValue);
   if (lEditValue <> '') and not SameText(lEditValue, lValue) then
