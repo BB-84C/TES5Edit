@@ -203,6 +203,8 @@ begin
   // Additive development contract, not a release revision. Clients must check
   // the measurement capability AND result marker; ordinary records.get is not it.
   Result.S['contractVersion'] := '0.45';
+  Result.O['supports'].B['subrecordBytes'] := True;
+  Result.O['supports'].B['largeContainerPaging'] := True;
   Result.O['supports'].B['terrainGrassMetadata'] := wbGameMode in [gmTES5, gmSSE, gmFO4];
   Result.O['supports'].B['cellReferencesWinning'] := True;
   Result.O['supports'].B['cellWaterMetadata'] := wbGameMode in [gmTES5, gmSSE, gmFO4, gmSF1];

@@ -410,31 +410,20 @@ begin
     Exit;
   end;
 
-  // Enumerating a large variable-size container builds every child element. A Starfield
-  // CELL traversal table is 32k+ entries, and materialising it turns one ordinary read
-  // into a minute-long command that the session's later commands queue behind. Without an
-  // explicit page request such a container answers with its byte size and a paging hint;
-  // count and entries remain available through limit/offset.
-  // A main record's own child list is short even when the record is large; only a large
-  // container inside it is summarised.
-  if not (AArgs.Contains('limit') or AArgs.Contains('offset')) and
-     not Supports(lElement, IwbMainRecord) then
-    try
-      lDataSize := lElement.GetDataSize;
-      if lDataSize > xeAutomationCheapSummaryMaxBytes then begin
-        Result.B['summaryOnly'] := True;
-        Result.I['dataSize'] := lDataSize;
-        Result.I['count'] := 0;
-        Result.I['offset'] := 0;
-        Result.B['truncated'] := True;
-        Result.S['hint'] := 'Large container: pass limit/offset to page its children';
-        Exit;
-      end;
-    except
-      // A size that cannot be read falls through to the normal enumeration.
-    end;
-
+  // Keep ordinary root/GRUP navigation intact. On large arrays the first eight
+  // children give callers real, round-trippable paths. Count comes from xEdit:
+  // XTV2, for instance, is not always a fixed-stride array.
   lTotal := lContainer.ElementCount;
+  if (lTotal > lLimit) and not (AArgs.Contains('limit') or AArgs.Contains('offset')) and
+     not (lElement.ElementType in [etMainRecord, etGroupRecord, etFile]) then begin
+    lDataSize := lElement.GetDataSize;
+    if lDataSize > xeAutomationCheapSummaryMaxBytes then begin
+      lLimit := 8;
+      Result.B['summaryOnly'] := True;
+      Result.I['dataSize'] := lDataSize;
+      Result.S['hint'] := 'Large container: pass limit/offset to page its children';
+    end;
+  end;
   if lOffset >= lTotal then begin
     Result.I['count'] := 0;
     Result.I['total'] := lTotal;

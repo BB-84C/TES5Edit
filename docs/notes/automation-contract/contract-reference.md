@@ -888,6 +888,28 @@ records return an explicitly empty `parents: []` when requested. If
 - `ordering: "nearest-first"`
 - `relationKey: "parents"`
 
+## 0.45 — Inspect full subrecord bytes and page large arrays
+
+`records.subrecord_bytes {file, formId, signature, index?, offset?, limit?}`
+returns the exact record identity plus the byte `length` and lowercase `sha256`
+of one current, decompressed subrecord payload. This excludes record and
+subrecord headers, `XXXX` framing, compression and unrelated siblings. An
+unsaved override is read from the same daemon, without saving it. Repeated
+signatures are indexed from zero in xEdit's element order, including nested
+components; no fallback to the master occurs when the requested plugin lacks
+that record. When `limit` is supplied (0–65536), `offset`, `count`, `hex` and
+`hasMore` describe a byte slice; the digest always covers the full payload.
+The command is read-only; see `supports.subrecordBytes`.
+
+With `supports.largeContainerPaging`, listing a record still returns its
+immediate children. A child above 64 KiB reports `summaryOmitted` and `dataSize`
+instead of rendering value/edit/summary text. Listing such a container with
+more than 200 children and without `offset` or `limit` now returns the first
+eight child locators, their types, `total`, `summaryOnly:true` and a paging
+hint. Pass `offset` and `limit` (1–1000) to select a normal page. A traversal
+array in a Starfield override can be omitted from a semantic diff only when
+its payload is identical and source FormIDs have the same master mapping.
+
 ## 0.44 — Copy Reflection streams that fully decode, with FormID remap
 
 Starfield reflection streams are now admitted to `records.copy_into` when the

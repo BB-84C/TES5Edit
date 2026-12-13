@@ -24,6 +24,7 @@ implementation
 uses
   Classes,
   SysUtils,
+  Hash,
   wbDefinitionsSignatures,
   wbImplementation,
   xeAutomationErrors,
@@ -799,6 +800,109 @@ begin
   );
 end;
 
+// Locate physical subrecords, including ones nested in component unions. Never
+// descend into the subrecord payload, linked records or a placed child group.
+function xeAutomationSubrecordBytes(const AArgs: TJsonObject): TJsonObject;
+var
+  lRecord: IwbMainRecord;
+  lWanted: string;
+  lSub: IwbSubRecord;
+  lSeen, lIndex, lOffset, lLimit, lCount: Integer;
+  lBase, lEnd: PByte;
+  lStream: TMemoryStream;
+  lHex: string;
+
+  function Find(const C: IwbContainer; Depth: Integer): Boolean;
+  var
+    Child: IwbElement;
+    Nested: IwbContainer;
+    Sub: IwbSubRecord;
+  begin
+    Result := False;
+    if Depth > 32 then
+      raise xeAutomationInvalidTarget('Subrecord wrapper nesting exceeds 32 levels');
+    for var j := 0 to Pred(C.ElementCount) do begin
+      Child := C.Elements[j];
+      if not Assigned(Child) then Continue;
+      if Supports(Child, IwbSubRecord, Sub) then begin
+        if SameText(string(Sub.Signature), lWanted) then begin
+          if lSeen = lIndex then begin
+            lSub := Sub;
+            Exit(True);
+          end;
+          Inc(lSeen);
+        end;
+      end else if (Child.ElementType in [etSubRecordArray, etSubRecordStruct]) and
+          Supports(Child, IwbContainer, Nested) and Find(Nested, Depth + 1) then
+        Exit(True);
+    end;
+  end;
+
+  function Nonnegative(const Key: string; MaxValue: Integer): Integer;
+  begin
+    Result := 0;
+    if not AArgs.Contains(Key) then Exit;
+    if not (AArgs.Types[Key] in [jdtInt, jdtLong, jdtULong]) or
+       (AArgs.L[Key] < 0) or (AArgs.L[Key] > MaxValue) then
+      raise xeAutomationInvalidRequest(Format('%s must be an integer between 0 and %d', [Key, MaxValue]));
+    Result := Integer(AArgs.L[Key]);
+  end;
+
+begin
+  lWanted := UpperCase(xeAutomationRequireStringArg(AArgs, 'signature'));
+  if Length(lWanted) <> 4 then
+    raise xeAutomationInvalidRequest('A subrecord signature has four characters');
+  lIndex := Nonnegative('index', High(Integer));
+  lOffset := Nonnegative('offset', High(Integer));
+  lLimit := Nonnegative('limit', 65536);
+  lRecord := xeAutomationRequireRootRecord(AArgs);
+  if not SameText(lRecord._File.FileName, xeAutomationRequireStringArg(AArgs, 'file')) then
+    raise xeAutomationInvalidTarget('The requested plugin does not contain that record');
+  lSeen := 0;
+  if not Find(lRecord, 0) then
+    raise xeAutomationInvalidTarget(Format('No %s subrecord at occurrence %d', [lWanted, lIndex]));
+  // Read the current decompressed subrecord payload, not the potentially stale
+  // packed header size or a renderer-oriented, bounded string representation.
+  lCount := lSub.DataSize;
+  lBase := lSub.DataBasePtr;
+  lEnd := lSub.DataEndPtr;
+  if (NativeUInt(lEnd) < NativeUInt(lBase)) or
+     (NativeUInt(lEnd) - NativeUInt(lBase) > High(Integer)) or
+     ((lBase = nil) and (lEnd <> nil)) then
+    raise xeAutomationInvalidTarget('Invalid subrecord payload extent');
+  if lCount <> Integer(NativeUInt(lEnd) - NativeUInt(lBase)) then
+    raise xeAutomationInvalidTarget('Subrecord payload has no stable byte extent');
+  lStream := TMemoryStream.Create;
+  try
+    if lCount > 0 then lStream.WriteBuffer(lBase^, lCount);
+    lStream.Position := 0;
+    Result := TJsonObject.Create;
+    try
+      Result.S['file'] := lRecord._File.FileName;
+      Result.S['formId'] := lRecord.LoadOrderFormID.ToString(False);
+      Result.S['signature'] := lWanted;
+      Result.I['index'] := lIndex;
+      Result.I['length'] := lCount;
+      Result.S['sha256'] := LowerCase(THashSHA2.GetHashString(lStream, THashSHA2.TSHA2Version.SHA256));
+      if AArgs.Contains('limit') then begin
+        if lOffset >= lCount then lLimit := 0
+        else if lLimit > lCount - lOffset then lLimit := lCount - lOffset;
+        SetLength(lHex, lLimit * 2);
+        if lLimit > 0 then BinToHex(PByte(lStream.Memory) + lOffset, PChar(lHex), lLimit);
+        Result.I['offset'] := lOffset;
+        Result.I['count'] := lLimit;
+        Result.S['hex'] := lHex;
+        Result.B['hasMore'] := Int64(lOffset) + lLimit < lCount;
+      end;
+    except
+      Result.Free;
+      raise;
+    end;
+  finally
+    lStream.Free;
+  end;
+end;
+
 procedure xeAutomationRecordsAddDiff(const ADiffs: TJsonArray; const APath, AKind: string;
   const AOldValue, ANewValue: string);
 var
@@ -809,6 +913,43 @@ begin
   lEntry.S['kind'] := AKind;
   lEntry.S['old'] := AOldValue;
   lEntry.S['new'] := ANewValue;
+end;
+
+// A byte match is a valid shortcut for Starfield traversals only when every
+// source FormID prefix retains its meaning. Require the exact ordered source
+// master list followed by the source plugin itself at the front of the target
+// list (also preserves the separate full/light/medium spaces). Otherwise use
+// the normal semantic diff, even if the raw payload happens to be identical.
+function xeAutomationSameTraversals(const AOld, ANew: IwbElement): Boolean;
+var
+  OldSub, NewSub: IwbSubRecord;
+  OldFile, NewFile: IwbFile;
+  OldView, NewView: Boolean;
+  MasterCount, Size: Integer;
+  OldBase, NewBase: Pointer;
+begin
+  Result := False;
+  if (wbGameMode <> gmSF1) or (AOld.ElementType <> etSubRecord) or
+     (ANew.ElementType <> etSubRecord) or not Supports(AOld, IwbSubRecord, OldSub) or
+     (OldSub.Signature <> 'XTV2') or not Supports(ANew, IwbSubRecord, NewSub) or
+     (NewSub.Signature <> 'XTV2') then Exit;
+  OldFile := AOld._File;
+  NewFile := ANew._File;
+  OldView := AOld.MastersUpdated;
+  NewView := ANew.MastersUpdated;
+  MasterCount := OldFile.MasterCount[OldView];
+  if (NewFile.MasterCount[NewView] <= MasterCount) or
+     not NewFile.Masters[MasterCount, NewView].Equals(OldFile) then Exit;
+  for var i := 0 to Pred(MasterCount) do
+    if not OldFile.Masters[i, OldView].Equals(NewFile.Masters[i, NewView]) then Exit;
+  Size := OldSub.DataSize;
+  if (Size = 0) or (NewSub.DataSize <> Size) then Exit;
+  OldBase := OldSub.DataBasePtr;
+  NewBase := NewSub.DataBasePtr;
+  Result := Assigned(OldBase) and Assigned(NewBase) and
+    (NativeUInt(OldSub.DataEndPtr) = NativeUInt(OldBase) + NativeUInt(Size)) and
+    (NativeUInt(NewSub.DataEndPtr) = NativeUInt(NewBase) + NativeUInt(Size)) and
+    CompareMem(OldBase, NewBase, Size);
 end;
 
 // Walk the override and its master side by side. Containers are paired by child index (an override
@@ -839,6 +980,7 @@ begin
     Exit;
   end;
 
+  if xeAutomationSameTraversals(AOld, ANew) then Exit;
   if Supports(AOld, IwbContainer, lOldContainer) and Supports(ANew, IwbContainer, lNewContainer)
      and (lOldContainer.ElementCount > 0) then begin
     lCount := lOldContainer.ElementCount;
@@ -1877,6 +2019,7 @@ begin
   xeAutomationRegisterCommand('records.references', xeAutomationRecordsReferences);
   xeAutomationRegisterCommand('records.referenced_by', xeAutomationRecordsReferencedBy);
   xeAutomationRegisterCommand('records.diff_against_master', xeAutomationRecordsDiffAgainstMaster);
+  xeAutomationRegisterCommand('records.subrecord_bytes', xeAutomationSubrecordBytes);
   xeAutomationRegisterCommand('records.find_by_form_id', xeAutomationRecordsFindByFormID);
   xeAutomationRegisterCommand('records.find_by_editor_id', xeAutomationRecordsFindByEditorID);
   xeAutomationRegisterCommand('records.get', xeAutomationRecordsGet);
