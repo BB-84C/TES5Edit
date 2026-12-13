@@ -286,14 +286,13 @@ begin
     Exit(False);
   // ElementCount materialises every entry. A large array does not need its count just to
   // advertise that it can be descended into; the caller pages it on demand.
-  if AElement.ElementType in [etArray, etStruct, etStructChapter] then
-    try
-      lDataSize := AElement.GetDataSize;
-      if lDataSize > xeAutomationCheapSummaryMaxBytes then
-        Exit(True);
-    except
-      // A size that cannot be read falls through to the authoritative count.
-    end;
+  try
+    lDataSize := AElement.GetDataSize;
+    if lDataSize > xeAutomationCheapSummaryMaxBytes then
+      Exit(True);
+  except
+    // A size that cannot be read falls through to the authoritative count.
+  end;
   Result := lContainer.ElementCount > 0;
 end;
 
@@ -322,23 +321,23 @@ begin
   // locator so clients can copy one actionable path without translating formats.
   ATarget.S['path'] := ALocatorPath;
 
-  lValue := xeAutomationBoundedText(AElement.Value);
-  if lValue <> '' then
-    ATarget.S['value'] := lValue;
-
-  // A variable-size array computes its Summary by enumerating every entry (a Starfield
-  // CELL traversal table is 32k+ entries). That single field is the difference between a
+  // A variable-size array computes Value/Summary by enumerating every entry (a Starfield
+  // CELL traversal table is 32k+ entries). Those fields are the difference between a
   // two-second reply and a minute-long one, so a large container reports its byte size
-  // instead and leaves the count to an explicit, paged elements.children call.
+  // instead and leaves the count and entries to an explicit, paged elements.children call.
   lOmitSummary := False;
   lDataSize := 0;
-  if AElement.ElementType in [etArray, etStruct, etStructChapter] then
-    try
-      lDataSize := AElement.GetDataSize;
-      lOmitSummary := lDataSize > xeAutomationCheapSummaryMaxBytes;
-    except
-      lOmitSummary := False;
-    end;
+  try
+    lDataSize := AElement.GetDataSize;
+    lOmitSummary := lDataSize > xeAutomationCheapSummaryMaxBytes;
+  except
+    lOmitSummary := False;
+  end;
+
+  if not lOmitSummary then
+    lValue := xeAutomationBoundedText(AElement.Value);
+  if lValue <> '' then
+    ATarget.S['value'] := lValue;
 
   if lOmitSummary then begin
     ATarget.B['summaryOmitted'] := True;
@@ -349,9 +348,13 @@ begin
       ATarget.S['summary'] := lSummary;
   end;
 
-  lEditValue := xeAutomationBoundedText(AElement.EditValue);
-  if (lEditValue <> '') and not SameText(lEditValue, lValue) then
-    ATarget.S['editValue'] := lEditValue;
+  // EditValue renders the whole container as text; on a 32k-entry array that is another
+  // full enumeration for a field the caller should page for, so it is skipped here too.
+  if not lOmitSummary then begin
+    lEditValue := xeAutomationBoundedText(AElement.EditValue);
+    if (lEditValue <> '') and not SameText(lEditValue, lValue) then
+      ATarget.S['editValue'] := lEditValue;
+  end;
 end;
 
 procedure xeAutomationWriteConflictParticipant(const ATarget: TJsonObject; const AParticipant: TxeAutomationConflictParticipant);

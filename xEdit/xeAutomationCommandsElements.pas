@@ -415,8 +415,10 @@ begin
   // into a minute-long command that the session's later commands queue behind. Without an
   // explicit page request such a container answers with its byte size and a paging hint;
   // count and entries remain available through limit/offset.
+  // A main record's own child list is short even when the record is large; only a large
+  // container inside it is summarised.
   if not (AArgs.Contains('limit') or AArgs.Contains('offset')) and
-     (lElement.ElementType in [etArray, etStruct, etStructChapter]) then
+     not Supports(lElement, IwbMainRecord) then
     try
       lDataSize := lElement.GetDataSize;
       if lDataSize > xeAutomationCheapSummaryMaxBytes then begin
