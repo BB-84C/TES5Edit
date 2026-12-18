@@ -387,6 +387,7 @@ var
   lEndIndex: Integer;
   lIncludeParents: Boolean;
   lEntry: TJsonObject;
+  lDataSize: Integer;
   i: Integer;
 begin
   lIncludeParents := xeAutomationReadIncludeParentsArg(AArgs);
@@ -409,7 +410,20 @@ begin
     Exit;
   end;
 
+  // Keep ordinary root/GRUP navigation intact. On large arrays the first eight
+  // children give callers real, round-trippable paths. Count comes from xEdit:
+  // XTV2, for instance, is not always a fixed-stride array.
   lTotal := lContainer.ElementCount;
+  if (lTotal > lLimit) and not (AArgs.Contains('limit') or AArgs.Contains('offset')) and
+     not (lElement.ElementType in [etMainRecord, etGroupRecord, etFile]) then begin
+    lDataSize := lElement.GetDataSize;
+    if lDataSize > xeAutomationCheapSummaryMaxBytes then begin
+      lLimit := 8;
+      Result.B['summaryOnly'] := True;
+      Result.I['dataSize'] := lDataSize;
+      Result.S['hint'] := 'Large container: pass limit/offset to page its children';
+    end;
+  end;
   if lOffset >= lTotal then begin
     Result.I['count'] := 0;
     Result.I['total'] := lTotal;

@@ -888,6 +888,309 @@ records return an explicitly empty `parents: []` when requested. If
 - `ordering: "nearest-first"`
 - `relationKey: "parents"`
 
+## 0.50 — Export an indexed world terrain snapshot
+
+`world.export_terrain {worldspace, out, grid?, includeGrass?}` accepts a
+load-order WRLD FormID string, e.g. `"0000003C"`. Alternatively use the same
+`{file, formId, out, grid?, includeGrass?}` locator as `world.export_placements`.
+The locator forms are mutually exclusive. Omit `grid` for the whole world;
+`[minX,minY,maxX,maxY]` is inclusive and signed 16-bit. `includeGrass` is a
+boolean, default false. `supports.worldExportTerrain` covers TES5/SSE and
+Fallout 4. Starfield BTD is not LAND and returns `unsupported_game_mode`.
+
+This is a read-only snapshot of the current in-memory winners. CELL and LAND
+resolve independently, including inherited landscapes and unsaved overrides.
+Nothing is saved to a plugin. The 0.48 export-root and lifetime rules apply:
+create a unique existing `out` directory under the explicitly configured
+`BGS_XEDIT_EXPORT_ROOT`, outside Data. The producer picks a fresh
+`terrain-<UUID>.bin`, rejects reparse/traversal paths, and publishes only on
+success. The caller removes its own export when finished. The pipe receipt is
+`{schema,path,bytes,sha256,indexOffset,cells,lands,heights,layers,alphaLayers,elapsedMs}`;
+`sha256` covers the entire file including the last LF. `heights` and
+`alphaLayers` count matrices, not scalar values. Do not pass the file through a
+text decoder or load the binary arrays through the control pipe.
+
+**On disk: `xedit-world-terrain/v1`.** Offsets are absolute zero-based byte
+positions; lengths are bytes. JSON lines use UTF-8, no BOM, LF termination.
+
+1. The first line is `type:"header"`: schema, file, worldspace, editorId,
+   optional grid, cellSize, includeGrass, encoding (`float32-le`), units (`BU`
+   for heights), order, heightSide (33) and alphaSide (17). Both matrices
+   are row-major, south to north, west to east within each row. Binary
+   segments follow immediately, with no separator or alignment padding.
+2. Seek to receipt `indexOffset`. Read one JSON line (`type:"index"`), then
+   the final `type:"end"` line with indexOffset and the five counts. Without
+   the receipt, the final LF-terminated line names the index. Do not scan
+   through the binary looking for newline characters. The index may be many
+   megabytes. Validate that every segment ends at or before `indexOffset`.
+3. `index.cells[]` contains one row per live, gridded CELL, deduplicated by
+   load-order FormID. `grid:[x,y]` alone is **not** unique; keep multiple CELLs
+   at the same coordinates. No synthetic cells are created for empty space.
+   `cell` and `water` have the same meaning as `terrain.land_layers` with
+   `includeWater:true`, including the WRLD default and LOD height and sentinel
+   state. A CELL without LAND has `landPresent:false`, `reason:"land_not_found"`,
+   `hasHeights:false`, empty `layers`, and `byteLength:0`. Missing height
+   data on an existing LAND is separately represented by `hasHeights:false`.
+4. For LAND rows, `locator` identifies the winning LAND file and FormID.
+   `flags` and ordered `layers[]` match `terrain.land_layers`. Read the
+   contiguous payload using `byteOffset,byteLength`. `payloadSHA256` covers
+   these binary bytes only; include layer and water metadata when comparing
+   cells for incremental updates. If `hasHeights`, the first 4,356 bytes at
+   `heightOffset` are 1,089 **decoded world heights**. Do not integrate them
+   again. The VHGT anchor starts at `8 * offset`; add the first signed-byte
+   delta of each row (times eight) to the preceding row's start, then integrate
+   the remaining 32 deltas along that row.
+5. `kind:"base"` (BTXT) has no opacity bytes. Every `kind:"alpha"` (ATXT)
+   stores exactly 1,156 bytes at `alphaOffset`: 289 float32 samples from its
+   quadrant, indexed `y*17+x`. Sparse VTXT positions not present are zero;
+   `hasVtxt:false` distinguishes an absent subrecord. Values match unpacking
+   the default `terrain.land_layers` VTXT hex projection in that same session.
+   Each cell's length is therefore `4356*hasHeights + 1156*alphaLayerCount`.
+   Use `quadrant`, `layer`, `layerIndex`, `texture.canonicalFormId` and
+   `texture.sourceFile`; never interpret a file-local `texture.formId` prefix
+   as a load-order identity. With `includeGrass:true`, look up the canonical
+   texture ID in `index.grass.ltex` and its referenced IDs in `index.grass.gras`.
+   These deduplicated author data are references, not generated grass placements.
+
+## 0.49 — Edit TES5/SSE and Fallout 4 LAND in memory
+
+`supports.terrainOwnedEdit` is true only on a consented `stock-owned-edit`
+session started by a matching launcher with the private Stock marker. `file`
+is an already-created, unsaved **output patch**, not the master. Both commands
+resolve winning landscape data, create a deep LAND override if necessary and
+never save. Specify `worldspace` as a load-order WRLD ID and `cell` as grid
+`[x,y]`; e.g. `file:'Preview.esp',worldspace:'0000003C',cell:[4,-12]`.
+An ordinary MO2 edit session or a Stock read-only session is insufficient.
+Starfield's BTD terrain is not a LAND; the writes return `unsupported_game_mode`.
+
+* `terrain.set_heights {file,worldspace,cell,heights,alignEdges?}` takes
+  33 south-to-north rows of 33 west-to-east world heights in BU. The first
+  point selects an exactly representable f32 anchor and signed-byte offset.
+  Other points are signed-byte deltas in steps of eight from the preceding
+  point, or from the preceding row's starting height at column zero. Moving
+  the anchor cannot make a nonintegral or out-of-range interior delta fit;
+  those inputs fail before copying. A changed shared edge must match the
+  neighbour; all conflicts are listed under `details.conflicts`. Pre-existing
+  mismatches on untouched points remain unchanged and are listed in `warnings`.
+  `alignEdges:true` instead adjusts this cell to the neighbour and lists the
+  adjustments in `aligned`; conflicting neighbours at a corner still fail.
+  Neighbouring LANDs are never modified. Read `terrain.land_layers` with
+  `includeHeight:true` and integrate `height.rows` with `height.offset` as
+  above. On all routes the offset now retains its stored f32 precision.
+* `terrain.paint_layer {file,worldspace,cell,quadrant,ltex,alpha}` accepts a
+  quadrant number 0..3, a load-order LTEX ID and a 17-by-17 matrix of exact
+  float32 opacities from 0 to 1. The LTEX defining file must be present in
+  the patch's masters. A unique matching ATXT is repainted; otherwise a new
+  ATXT uses a free layer number in 0..7. Full or ambiguous quadrants fail
+  explicitly. A zero matrix clears coverage but retains the layer. Read with
+  `alpha:'decoded'` and match `layerIndex` to `alpha[].entries`, whose
+  positions are `row * 17 + column`. `layer.texture.canonicalFormId` is the
+  LTEX identity, not a plugin-local prefix.
+
+Both replies contain `worldspace`, `affected[]` (grid, CELL and LAND IDs,
+previous and winning LAND source files), `dirty` and `verified` sample count.
+The paint reply also identifies the layer, texture and whether it was created.
+These are LAND edits, not edits to any external BTD, LOD or precombined data.
+
+## 0.48 — Export winning world placements as indexed NDJSON
+
+`world.export_placements {file, formId, out, grid?}` takes the **WRLD** locator
+as in `world.large_references`. Omit `grid` for the complete world or pass
+`[minX,minY,maxX,maxY]` (inclusive, signed 16-bit). Capability:
+`supports.worldExportPlacements`. This is a synchronous export of in-memory
+winners; it neither saves nor mutates plugins. The pipe returns only the receipt:
+`schema`, `path`, `bytes`, `sha256`, `cells`, `placements`, `rnam`, `extra`,
+`indexOffset` and `elapsedMs`. The digest covers all file bytes, including the
+final LF. The artifact is a snapshot, not a live binding; export again after edits.
+
+**Output contract.** `out` is an existing absolute local directory, not a file.
+A host must launch the daemon with `-automation-export-root:<directory>`; the
+MCP launcher reads only an explicitly configured `BGS_XEDIT_EXPORT_ROOT`.
+The xEdit and scene hosts share this dedicated runtime directory. Create a
+unique child directory per request and pass it as `out`; its creator owns
+cleanup, e.g. when closing a scene. Do not use the evidence or release tree
+as the runtime root. Without a root the command fails closed. Output stays within that root, outside game Data;
+network paths, drive roots, traversal, reparse points and paths longer than
+190 characters are rejected. The daemon picks a unique `placements-<UUID>.ndjson`
+name and publishes it only after a successful write; no overwrite option. Provide
+a client timeout above the 210-second bulk transfer budget. Consumers manage
+artifact retention independently of the xEdit session.
+
+**On disk: `xedit-world-placements/v1`, UTF-8 without BOM, LF, one JSON object
+per line.** All offsets and lengths are in **bytes**. Do not open in text mode
+when seeking. The first object is `type:"header"`, carrying schema, WRLD ID
+(`worldspace`), file, editorId, optional grid, `cellSize`, `rotationUnit:"degrees"`
+and loaded `plugins` in order (file, order and modified). Then:
+
+1. Each segment starts with a `type:"cell"` marker, followed by `count` plain
+   placement objects (the default `cell.references` wire shape, **no** wrapper).
+   Read every matching segment: several physical CELLs can share the same XY.
+   A segment's `cell` identity is the source, not a new location inferred from
+   its position. Empty cells are retained. Full load-order FormID deduplicates
+   placements. `deleted` rows may have no DATA; test flags before transforms.
+2. A direct child of the WRLD is a separate `persistent:true` segment without
+   a grid. For rectangle queries, owned positions are filtered with
+   `floor(x/cellSize),floor(y/cellSize)`; rows without coordinates are retained
+   for state reconciliation. `cellSize` is 4096 for TES5/FO4 and 100 for SF1.
+3. `type:"rnam"` rows preserve `coverage`, `source`, `carrierFile`, `ref` and
+   `winner` from `world.large_references`. Resolve via `ref.formId`. If a matched
+   REFR has **not** been emitted (e.g. its anchor lies beyond the requested grid),
+   the first such row embeds the additional placement as `reference`; subsequent
+   coverage rows refer to it by ID. Missing links stay unresolved. `rnam` counts
+   coverage rows, **not** additional objects. `placements = sum(count) + extra`.
+4. Seek to the receipt's `indexOffset` and read one line (`type:"index"`).
+   `cells[]` contains marker fields plus `byteOffset`, `byteLength` (including
+   marker and final LF), and `count`. `rnamOffset`, `rnamLength`, `rnamCount`
+   and `extraCount` describe the RNAM block. The last `type:"end"` line repeats
+   `indexOffset`, `cells` and `placements` for readers without the receipt.
+
+```python
+with open(receipt['path'], 'rb') as f:
+    header = json.loads(f.readline())
+    assert header['schema'] == 'xedit-world-placements/v1'
+    f.seek(receipt['indexOffset'])
+    index = json.loads(f.readline())
+    for c in index['cells']:
+        if c.get('grid') != [4, -12]:
+            continue
+        f.seek(c['byteOffset'])
+        marker = json.loads(f.readline())
+        for _ in range(c['count']):
+            consume(json.loads(f.readline()))
+        assert f.tell() == c['byteOffset'] + c['byteLength']
+```
+
+For a render, also read the persistent segment, apply the relevant coverage
+mappings from the RNAM block and merge by complete FormID. Visibility, LOD,
+geometry and material selection remain consumer decisions.
+
+## 0.47.1 — Count CELL rosters and read RNAM placements directly
+
+`world.cell_summary {file, interior?, sort?, offset?, limit?}` is a read-only
+census of CELLs physically present in the addressed plugin. Omit `interior`
+for both kinds, pass `true` for the top-level CELL group only, or `false` for
+cells under WRLD (including world persistent cells without XCLC). Winners are
+resolved from the live load order. Counts use the same merged child groups,
+reparenting and FormID deduplication as `cell.references`; they include deleted
+and disabled rows, not just drawable objects. No reverse-reference build is
+required. No roster is cached across commands or edits.
+
+Each item of `cells` carries `formId`, `editorId`, `interior`, `refr`, `achr`
+and `total` (REFR + ACHR); `sourceFile` is present if the winner is in another
+plugin, and `deleted:true` denotes a deleted cell. Top-level `total` is the
+filtered CELL count before pagination. `offset` is zero-based, `limit` is
+1–16000 (default 2000). `sort:'formId'` is the default; `sort:'count'` sorts by
+descending total and ascending FormID for ties. Use `truncated` and `nextOffset`
+to continue. Example: `{file:'Starfield.esm',interior:true,sort:'count',limit:10}`.
+Capability: `supports.worldCellSummary`.
+
+`world.large_references` accepts optional Boolean `includeReferences`. When true,
+`rows[].reference` holds the winning placement using the `cell.references`
+serializer, including the reference's origin and winning file, base and model,
+position, degree rotation, scale, flags, deleted and initially-disabled state,
+and parent CELL when available. Unresolved references are null. Carrier order,
+coverage/source grid, requested pagination and omitted/false output are unchanged.
+Capability: `supports.worldLargeReferencePlacements`.
+
+## 0.47 — LAND winners and canonical texture identity
+
+`terrain.land_layers` now defaults to `winning:true`, independent of the
+water and grass switches. It resolves the winning CELL and LAND separately;
+a metadata-only CELL override need not contain the winning LAND. Set
+`winning:false` to inspect the addressed WRLD's own physical grid instead.
+The result echoes `winning`. `includeWater:true` still adds water metadata
+and can include a water-only CELL without a LAND. `alphaMode` echoes the
+actual alpha format, not the name of a height option.
+
+Every layer's `texture` now includes `canonicalFormId`, winning `sourceFile`
+and `status` (`resolved`, `deleted` or `unresolved`) without opting into
+`includeGrass`. A missing identity or source is null. `texture.formId` is
+retained as the legacy raw field; its prefix can be a **file-local master
+index**. Use `canonicalFormId` and `sourceFile` for follow-up reads of a
+resolved LTEX, including a light plugin. `winning:false` controls physical
+LAND selection, not the load-order namespace used for LTEX metadata.
+
+Check `supports.terrainLandWinning` before passing `winning`, and
+`supports.terrainCanonicalTexture` before relying on these fields by default.
+On 0.41–0.46 request `includeWater:true` to follow LAND winners, and on
+supported games `includeGrass:true` to get canonical texture IDs and the
+`grass.ltex` source table. Do not send an unknown switch to an older daemon.
+
+## 0.46 — Read an actor's appearance graph in one command
+
+`actor.appearance {file, formId}` is a read-only query for TES5/SSE, Fallout 4
+and Starfield. `supports.actorAppearance` indicates support. Use an `ACHR`
+for placement and enable-parent data, or an `NPC_` for the base alone. All
+references follow the current in-memory winner. `records` maps load-order IDs
+to signature, defining `file`, `localId`, winning `sourceFile`, `editorId` and
+`deleted`; `sources` and `templates` identify where effective fields came from.
+A missing or deleted linked record does not silently become a valid model.
+
+- `placement` includes position, rotation in degrees, scale, initial flags,
+  `xesp` and a static preview of the direct enable parent. This is not runtime
+  quest or save state. `npc`, `preview_traits` (if inherited), `race`, `sex`,
+  `height`, `heightMin`, `heightMax`, `weight` and `scale` are the resolved
+  preview fields. `scale` includes the placement, NPC height and race height.
+- `appearance` includes male/female skeletons, the selected skeleton, race
+  heights, available face textures and color data. A Fallout 4 CLFM remapping
+  index is a float, not packed RGBA; HNAM/HLTX are race-specific LUTs.
+- `headParts` includes race defaults and authored NPC parts, extra parts,
+  models and available Starfield HDPT.MNAM references (`headMorph`, `tcmp`).
+  Only an armor addon's selected world morph uses `parts[].morph`. `facegen` is a logical
+  path derived from the defining plugin and local ID, not an assertion that
+  this file is installed. `tintLayers` and `rawAppearance` retain authored
+  field values and order; the daemon does not apply morphs or decode animation.
+- `outfitItems`, `leveledItems` and `leveledNpcs` retain authoring choices.
+  For the deterministic preview, use all LVLI entries when `Use All` is set,
+  otherwise the first; this does not simulate game rolls, level or conditions.
+  `addons` includes race and slot compatibility and both sexes' independent
+  first/third-person paths. `parts` lists selected parts; outfit overlap only
+  suppresses the underlying skin, not other authored outfit pieces. `slots`
+  preserves all contributors as well as a priority-based preview. Extra graph
+  depth, cycles and absent dependencies are reported instead of guessing.
+
+## 0.45 — Inspect full subrecord bytes and page large arrays
+
+`records.subrecord_bytes {file, formId, signature, index?, offset?, limit?}`
+returns the exact record identity plus the byte `length` and lowercase `sha256`
+of one current, decompressed subrecord payload. This excludes record and
+subrecord headers, `XXXX` framing, compression and unrelated siblings. An
+unsaved override is read from the same daemon, without saving it. Repeated
+signatures are indexed from zero in xEdit's element order, including nested
+components; no fallback to the master occurs when the requested plugin lacks
+that record. When `limit` is supplied (0–65536), `offset`, `count`, `hex` and
+`hasMore` describe a byte slice; the digest always covers the full payload.
+The command is read-only; see `supports.subrecordBytes`.
+
+With `supports.largeContainerPaging`, listing a record still returns its
+immediate children. A child above 64 KiB reports `summaryOmitted` and `dataSize`
+instead of rendering value/edit/summary text. Listing such a container with
+more than 200 children and without `offset` or `limit` now returns the first
+eight child locators, their types, `total`, `summaryOnly:true` and a paging
+hint. Pass `offset` and `limit` (1–1000) to select a normal page. A traversal
+array in a Starfield override can be omitted from a semantic diff only when
+its payload is identical and source FormIDs have the same master mapping.
+
+## 0.44 — Copy Reflection streams that fully decode, with FormID remap
+
+Starfield reflection streams are now admitted to `records.copy_into` when the
+wire walker reports a complete decode, which also locates every embedded FormID
+slot so the copy can rebase them for the target's master list. A stream that
+keeps any undecoded or unsupported branch is still refused with
+`Source contains Reflection and can not be copied`, and the 0.43.1 diagnostic
+still names the blocking record and component. Zero slots is a complete decode:
+every byte is copied verbatim, so a probe-only CELL (for example New Atlantis
+`00012531`) round-trips byte-identically.
+
+- `supports.starfieldReflectionCopy` reports the capability. It says the daemon
+  will copy fully decoded streams; it does not certify that an arbitrary editor
+  produces a stream the walker can decode.
+- Verification duty stays with the caller: compare the copied override against
+  its master (`records.diff_against_master`) and treat any element difference as
+  a failure, exactly as for other large records.
+- `dfInternalEditOnly` is unchanged: reflection streams remain non-assignable
+  outside an internal edit, so ordinary GUI editing keeps its old restriction.
+
 ## 0.43.1 — Identify Reflection-blocked copy ancestors
 
 When `records.copy_into` cannot create a required ancestor because xEdit's

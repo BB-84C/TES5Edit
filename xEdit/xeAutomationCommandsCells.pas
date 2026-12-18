@@ -16,9 +16,43 @@ unit xeAutomationCommandsCells;
 
 interface
 
-uses JsonDataObjects, wbInterface;
+uses JsonDataObjects, wbInterface, Windows, Classes, Generics.Collections, System.Hash;
+
+// Both indexed world projections share the same pinned-directory, create-new
+// staging and atomic publication boundary. Neither accepts an output filename.
+type
+  TxeWorldExportKind = (wekPlacements, wekTerrain);
+  TxeWorldExportSink = class
+  private
+    FHandle: THandle;
+    FParents: TList<THandle>;
+    FStream: THandleStream;
+    FPending, FName: string;
+    FBuffer: TArray<Byte>;
+    FUsed: Integer;
+    FBytes: Int64;
+    FHash: THashSHA2;
+    procedure PinDirectory(const Directory: string);
+    procedure Flush;
+  public
+    constructor Create(const Destination: string; Kind: TxeWorldExportKind = wekPlacements);
+    destructor Destroy; override;
+    procedure Append(const Data; N: Integer);
+    procedure Line(const Value: TJsonObject);
+    procedure Publish(const Receipt: TJsonObject);
+    property Bytes: Int64 read FBytes;
+  end;
 
 procedure xeAutomationRegisterCellCommands;
+// Shared native accessors also keep actor.appearance placement units and XESP
+// semantics identical to the corresponding cell.references entry.
+function xeCellContainer(const AElement: IwbElement): IwbContainerElementRef;
+function xeCellChildByPath(const AElement: IwbElement; const APath: string): IwbElement;
+function xeCellElementFloat(const AElement: IwbElement): Double;
+function xeCellStructChild(const AElement: IwbElement; const AIndex: Integer): IwbElement;
+function xeCellResolveFormElement(const AElement: IwbElement): IwbMainRecord;
+procedure xeCellWriteVector(const ATarget: TJsonObject; const ARecord: IwbMainRecord; const APrefix: string);
+procedure xeCellWriteEnableParent(const AReference: IwbMainRecord; const ATarget: TJsonObject);
 function xeCellModelPath(const ABase: IwbMainRecord): string;
 function xeCellLogicalModelPath(const AModel: string): string;
 function xeCellGridCoord(const ACell: IwbMainRecord; var AX, AY: Integer): Boolean;
@@ -34,12 +68,15 @@ implementation
 
 uses
   SysUtils,
-  Classes,
-  Generics.Collections,
+  StrUtils,
+  Generics.Defaults,
   Math,
   Variants,
-  Windows,
+  wbCommandLine,
+  wbLoadOrder,
+  xeAutomationHostCli,
   wbImplementation,
+  wbDefinitionsCommon,
   wbDefinitionsSignatures,
   xeAutomationDataLookup,
   xeAutomationErrors,
@@ -1002,10 +1039,161 @@ begin
   lData.B['oppositeOfParent'] := (lFlags and 1) <> 0;
 end;
 
+type
+  TxeBaseCache = TObjectDictionary<IwbMainRecord, TJsonObject>;
+
+procedure xeCellWritePlacement(const lRefObject: TJsonObject; const ARef, ACell: IwbMainRecord;
+  const lWinning, lIncludeLightRadius: Boolean; const ACache: TxeBaseCache = nil);
+var
+  lBase: IwbMainRecord;
+  lBaseObject, lCached: TJsonObject;
+  lFormID, lSignature, lBaseFormID, lXlkr: string;
+  lScale: Double;
+  lXrds, lFadeElement: IwbElement;
+  lIsLightBase, lSimple: Boolean;
+  lLeaves: TwbPlacementLeaves;
+  lPin: IwbContainerElementRef;
+
+  procedure WriteSimpleVector(const Obj: TJsonObject; const First: Integer);
+  const Axes: array[0..2] of string = ('x','y','z');
+  var Def: IwbStructDef; P: PByte; Value: Variant;
+  begin
+    // Use the same native float definitions (not an independent conversion
+    // or formatter) to preserve xEdit's degree normalization and precision.
+    Def := (wbPosRot as IwbStructDef).Members[First div 3] as IwbStructDef;
+    for var Axis := 0 to 2 do begin
+      P := @lLeaves.Transform[First + Axis];
+      Value := Def.Members[Axis].ToNativeValue(P, P + SizeOf(Single), ARef);
+      if VarIsNumeric(Value) then Obj.F[Axes[Axis]] := xeCellSafeFloat(Double(Value))
+      else Obj.F[Axes[Axis]] := 0.0;
+    end;
+    Obj.B['present'] := True;
+  end;
+begin
+  lSimple := Assigned(ACache) and not lIncludeLightRadius and wbTryReadPlacementLeaves(ARef, lLeaves);
+  if not lSimple and Assigned(ACache) then lPin := ARef as IwbContainerElementRef;
+  lFormID := ARef.LoadOrderFormID.ToString(False);
+  lSignature := ARef.Signature;
+  if lWinning then begin
+    lRefObject.S['file'] := ARef.MasterOrSelf._File.FileName;
+    lRefObject.S['sourceFile'] := ARef._File.FileName;
+  end else
+    lRefObject.S['file'] := ARef._File.FileName;
+  lRefObject.S['formId'] := lFormID;
+  lRefObject.S['signature'] := lSignature;
+  if lSimple then lBase := lLeaves.Base
+  else begin
+    if Trim(ARef.EditorID) <> '' then
+      lRefObject.S['editorId'] := ARef.EditorID;
+    lBase := ARef.BaseRecord;
+  end;
+  lBaseObject := lRefObject.O['base'];
+  if Assigned(lBase) then begin
+    if Assigned(ACache) and ACache.TryGetValue(lBase, lCached) then
+      lBaseObject.Assign(lCached)
+    else begin
+      lBaseFormID := lBase.LoadOrderFormID.ToString(False);
+      lBaseObject.S['file'] := lBase._File.FileName;
+      lBaseObject.S['formId'] := lBaseFormID;
+      lBaseObject.S['signature'] := lBase.Signature;
+      if Trim(lBase.EditorID) <> '' then
+        lBaseObject.S['editorId'] := lBase.EditorID;
+      lBaseObject.S['model'] := xeCellModelPath(lBase);
+      if lBaseObject.S['model'] <> '' then
+        lBaseObject.S['modelLogical'] := xeCellLogicalModelPath(lBaseObject.S['model']);
+      if Assigned(ACache) then ACache.Add(lBase, lBaseObject.Clone as TJsonObject);
+    end;
+  end else begin
+    // Unresolved base: report the raw link so callers can still see it in the cell.
+    try
+      lBaseFormID := ARef.BaseRecordID.ToString(False);
+    except
+      lBaseFormID := '';
+    end;
+    if lBaseFormID <> '' then
+      lBaseObject.S['formId'] := lBaseFormID;
+    lBaseObject.S['model'] := '';
+  end;
+  if lBaseObject.S['model'] = '' then
+    lBaseObject.S['modelLogical'] := '';
+
+  if lSimple then begin
+    WriteSimpleVector(lRefObject.O['position'], 0);
+    WriteSimpleVector(lRefObject.O['rotation'], 3);
+    lScale := lLeaves.Scale;
+  end else begin
+    xeCellWriteVector(lRefObject.O['position'], ARef, 'Position');
+    xeCellWriteVector(lRefObject.O['rotation'], ARef, 'Rotation');
+    lScale := 1.0;
+    if Assigned(xeCellChildByPath(ARef, 'XSCL')) then
+      lScale := xeCellElementFloat(xeCellChildByPath(ARef, 'XSCL'));
+  end;
+  lRefObject.O['rotation'].S['unit'] := 'degrees';
+  lRefObject.F['scale'] := xeCellSafeFloat(lScale);
+
+  if lIncludeLightRadius then begin
+    lXrds := xeCellChildByPath(ARef, 'XRDS');
+    lIsLightBase := Assigned(lBase) and (lBase.Signature = 'LIGH');
+    // Any reference that carries a light radius or Starfield light structs is reported, not just
+    // LIGH bases: Starfield attaches XLIG/XALD to the reference and keeps the LIGH base as a
+    // prototype, so gating on the base signature would hide exactly the values the renderer needs.
+    if lIsLightBase or Assigned(lXrds) or Assigned(xeCellChildByPath(ARef, 'XLIG'))
+       or Assigned(xeCellChildByPath(ARef, 'XALD')) then begin
+      lRefObject.O['lightRadius'].B['present'] := Assigned(lXrds);
+      if Assigned(lXrds) then
+        lRefObject.O['lightRadius'].F['value'] := xeCellSafeFloat(xeCellElementFloat(lXrds))
+      else
+        lRefObject.O['lightRadius'].F['value'] := 0.0;
+      if wbGameMode = gmSF1 then begin
+        // Starfield's XRDS is a small signed float, not a BU radius: label it so a consumer never
+        // feeds it to a distance calculation as metres.
+        lRefObject.O['lightRadius'].S['unit'] := 'native';
+        lRefObject.O['lightRadius'].S['unitNote'] :=
+          'Starfield XRDS radius is a signed native float, not a world-unit radius; use lightData/areaLight/baseLight';
+        xeCellWriteStarfieldLight(ARef, lBase, lRefObject);
+      end else begin
+        lRefObject.O['lightRadius'].S['unit'] := 'native BU';
+        // TES5/FO4: the colour, flags and flicker live on the LIGH base record, so report them here
+        // instead of making a light list walk each light's children one by one.
+        if lIsLightBase then begin
+          xeCellWriteLightStruct(xeCellChildByPath(lBase, 'DATA'),
+            lRefObject.O['baseLight'], True);
+          // FNAM ("Fade value" on FO4, "Fade Value"/"Intensity" on TES5) is a sibling subrecord of
+          // DATA and is addressed by its display name, so it is not reached by the struct walk
+          // above. Report it as fadeValue beside the DATA time field.
+          lFadeElement := xeCellRecordChildByLeafName(lBase, 'FNAM');
+          if not Assigned(lFadeElement) then
+            lFadeElement := xeCellRecordChildByLeafName(lBase, 'Fade');
+          if Assigned(lFadeElement) then
+            lRefObject.O['baseLight'].F['fadeValue'] :=
+              xeCellRound6(xeCellElementFloat(lFadeElement));
+        end;
+      end;
+    end;
+  end;
+
+  lRefObject.B['initiallyDisabled'] := ARef.IsInitiallyDisabled;
+  lRefObject.B['deleted'] := ARef.IsDeleted;
+  if lWinning then begin
+    lRefObject.L['flags'] := ARef.Flags._Flags;
+    if not lSimple then xeCellWriteEnableParent(ARef, lRefObject);
+  end;
+
+  if not lSimple then begin
+    lXlkr := xeCellSafePathValue(ARef, 'XLKR');
+    if lXlkr <> '' then lRefObject.S['xlkr'] := lXlkr;
+  end;
+
+  if Assigned(ACell) then begin
+    lRefObject.O['cell'].S['file'] := ACell._File.FileName;
+    lRefObject.O['cell'].S['formId'] := ACell.LoadOrderFormID.ToString(False);
+  end;
+end;
+
 function xeAutomationCellReferences(const AArgs: TJsonObject): TJsonObject;
 var
   lFile: IwbFile;
-  lRecord, lCell, lBase, lOrigin, lCellVersion, lWaterWorld: IwbMainRecord;
+  lRecord, lCell, lOrigin, lCellVersion, lWaterWorld: IwbMainRecord;
   lSeen: TDictionary<Cardinal, Byte>;
   lGrid: TwbGridCell;
   lGridPair: TJsonArray;
@@ -1015,15 +1203,12 @@ var
   lRefCellIndex: array of Integer;
   lCellIndex, lCellStart, lVersionIndex: Integer;
   lRefsArray: TJsonArray;
-  lRefObject, lBaseObject, lCellObject: TJsonObject;
+  lCellObject: TJsonObject;
   lCellsArray: TJsonArray;
   lOffset, lLimit, lMaxRefs, lScanned, i, lTotal, lLast: Integer;
   lTruncated, lWinning: Boolean;
-  lFormID, lSignature, lBaseFormID, lXlkr, lCellName: string;
-  lScale: Double;
+  lCellName: string;
   lIncludeLightRadius, lIncludeWater: Boolean;
-  lXrds, lFadeElement: IwbElement;
-  lIsLightBase: Boolean;
 begin
   xeCellRejectUnknownArgs(AArgs,
     ['file', 'formId', 'grid', 'offset', 'limit', 'maxRefs', 'includeLightRadius', 'winning', 'includeWater']);
@@ -1232,109 +1417,7 @@ begin
     if (lOffset < lTotal) and (lLimit < lTotal - lOffset) then
       lLast := lOffset + lLimit - 1;
     for i := lOffset to lLast do begin
-      lRefObject := lRefsArray.AddObject;
-      lFormID := lRefs[i].LoadOrderFormID.ToString(False);
-      lSignature := lRefs[i].Signature;
-      if lWinning then begin
-        lRefObject.S['file'] := lRefs[i].MasterOrSelf._File.FileName;
-        lRefObject.S['sourceFile'] := lRefs[i]._File.FileName;
-      end else
-        lRefObject.S['file'] := lRefs[i]._File.FileName;
-      lRefObject.S['formId'] := lFormID;
-      lRefObject.S['signature'] := lSignature;
-      if Trim(lRefs[i].EditorID) <> '' then
-        lRefObject.S['editorId'] := lRefs[i].EditorID;
-
-      lBase := lRefs[i].BaseRecord;
-      lBaseObject := lRefObject.O['base'];
-      if Assigned(lBase) then begin
-        lBaseFormID := lBase.LoadOrderFormID.ToString(False);
-        lBaseObject.S['file'] := lBase._File.FileName;
-        lBaseObject.S['formId'] := lBaseFormID;
-        lBaseObject.S['signature'] := lBase.Signature;
-        if Trim(lBase.EditorID) <> '' then
-          lBaseObject.S['editorId'] := lBase.EditorID;
-        lBaseObject.S['model'] := xeCellModelPath(lBase);
-        if lBaseObject.S['model'] <> '' then
-          lBaseObject.S['modelLogical'] := xeCellLogicalModelPath(lBaseObject.S['model']);
-      end else begin
-        // Unresolved base: report the raw link so callers can still see it in the cell.
-        try
-          lBaseFormID := lRefs[i].BaseRecordID.ToString(False);
-        except
-          lBaseFormID := '';
-        end;
-        if lBaseFormID <> '' then
-          lBaseObject.S['formId'] := lBaseFormID;
-        lBaseObject.S['model'] := '';
-      end;
-      if lBaseObject.S['model'] = '' then
-        lBaseObject.S['modelLogical'] := '';
-
-      xeCellWriteVector(lRefObject.O['position'], lRefs[i], 'Position');
-      xeCellWriteVector(lRefObject.O['rotation'], lRefs[i], 'Rotation');
-      lRefObject.O['rotation'].S['unit'] := 'degrees';
-
-      lScale := 1.0;
-      if Assigned(xeCellChildByPath(lRefs[i], 'XSCL')) then
-        lScale := xeCellElementFloat(xeCellChildByPath(lRefs[i], 'XSCL'));
-      lRefObject.F['scale'] := xeCellSafeFloat(lScale);
-
-      if lIncludeLightRadius then begin
-        lXrds := xeCellChildByPath(lRefs[i], 'XRDS');
-        lIsLightBase := Assigned(lBase) and (lBase.Signature = 'LIGH');
-        // Any reference that carries a light radius or Starfield light structs is reported, not just
-        // LIGH bases: Starfield attaches XLIG/XALD to the reference and keeps the LIGH base as a
-        // prototype, so gating on the base signature would hide exactly the values the renderer needs.
-        if lIsLightBase or Assigned(lXrds) or Assigned(xeCellChildByPath(lRefs[i], 'XLIG'))
-           or Assigned(xeCellChildByPath(lRefs[i], 'XALD')) then begin
-          lRefObject.O['lightRadius'].B['present'] := Assigned(lXrds);
-          if Assigned(lXrds) then
-            lRefObject.O['lightRadius'].F['value'] := xeCellSafeFloat(xeCellElementFloat(lXrds))
-          else
-            lRefObject.O['lightRadius'].F['value'] := 0.0;
-          if wbGameMode = gmSF1 then begin
-            // Starfield's XRDS is a small signed float, not a BU radius: label it so a consumer never
-            // feeds it to a distance calculation as metres.
-            lRefObject.O['lightRadius'].S['unit'] := 'native';
-            lRefObject.O['lightRadius'].S['unitNote'] :=
-              'Starfield XRDS radius is a signed native float, not a world-unit radius; use lightData/areaLight/baseLight';
-            xeCellWriteStarfieldLight(lRefs[i], lBase, lRefObject);
-          end else begin
-            lRefObject.O['lightRadius'].S['unit'] := 'native BU';
-            // TES5/FO4: the colour, flags and flicker live on the LIGH base record, so report them here
-            // instead of making a light list walk each light's children one by one.
-            if lIsLightBase then begin
-              xeCellWriteLightStruct(xeCellChildByPath(lBase, 'DATA'),
-                lRefObject.O['baseLight'], True);
-              // FNAM ("Fade value" on FO4, "Fade Value"/"Intensity" on TES5) is a sibling subrecord of
-              // DATA and is addressed by its display name, so it is not reached by the struct walk
-              // above. Report it as fadeValue beside the DATA time field.
-              lFadeElement := xeCellRecordChildByLeafName(lBase, 'FNAM');
-              if not Assigned(lFadeElement) then
-                lFadeElement := xeCellRecordChildByLeafName(lBase, 'Fade');
-              if Assigned(lFadeElement) then
-                lRefObject.O['baseLight'].F['fadeValue'] :=
-                  xeCellRound6(xeCellElementFloat(lFadeElement));
-            end;
-          end;
-        end;
-      end;
-
-      lRefObject.B['initiallyDisabled'] := lRefs[i].IsInitiallyDisabled;
-      lRefObject.B['deleted'] := lRefs[i].IsDeleted;
-      if lWinning then begin
-        lRefObject.L['flags'] := lRefs[i].Flags._Flags;
-        xeCellWriteEnableParent(lRefs[i], lRefObject);
-      end;
-
-      lXlkr := xeCellSafePathValue(lRefs[i], 'XLKR');
-      if lXlkr <> '' then
-        lRefObject.S['xlkr'] := lXlkr;
-
-      lRefObject.O['cell'].S['file'] := lCells[lRefCellIndex[i]]._File.FileName;
-      lRefObject.O['cell'].S['formId'] :=
-        lCells[lRefCellIndex[i]].LoadOrderFormID.ToString(False);
+      xeCellWritePlacement(lRefsArray.AddObject, lRefs[i], lCells[lRefCellIndex[i]], lWinning, lIncludeLightRadius);
     end;
 
     Result.I['returned'] := lRefsArray.Count;
@@ -1349,13 +1432,17 @@ begin
   end;
 end;
 
-function xeAutomationWorldLargeReferences(const AArgs: TJsonObject): TJsonObject;
+type
+  TxeLargePlacement = reference to procedure(const Row: TJsonObject; const Winner: IwbMainRecord);
+
+function xeCellLargeReferences(const AArgs: TJsonObject; const Visit: TxeLargePlacement): TJsonObject;
 var
   lFile: IwbFile;
   lWorld, lMaster: IwbMainRecord;
   lMin, lMax: TwbGridCell;
   lGrid, lRows, lCarriers: TJsonArray;
   lOffset, lLimit, lTotal, i: Integer;
+  lIncludeReferences: Boolean;
 
   function ReadInt(const AName: string; const ADefault, AMin, AMax: Integer): Integer;
   begin
@@ -1413,8 +1500,9 @@ var
         Continue;
       for k := 0 to Pred(lRefs.ElementCount) do begin
         Inc(lTotal);
-        if (lTotal <= lOffset) or (lRows.Count >= lLimit) then
+        if not Assigned(Visit) and ((lTotal <= lOffset) or (lRows.Count >= lLimit)) then
           Continue;
+        lRefWinner := nil;
         lEntry := lRefs.Elements[k];
         lFromX := xeCellReadCoord(xeCellChildByPath(lEntry, 'X'), 'RNAM source X');
         lFromY := xeCellReadCoord(xeCellChildByPath(lEntry, 'Y'), 'RNAM source Y');
@@ -1437,6 +1525,16 @@ var
           WriteLocator(lRow.O['winner'], lRefWinner);
           lRow.O['winner'].B['deleted'] := lRefWinner.IsDeleted;
           lRow.O['winner'].B['initiallyDisabled'] := lRefWinner.IsInitiallyDisabled;
+          if lIncludeReferences then begin
+            var lCell := xeCellReferenceParent(lRefWinner);
+            if Assigned(lCell) then lCell := lCell.MasterOrSelf;
+            xeCellWritePlacement(lRow.O['reference'], lRefWinner, lCell, True, False);
+          end;
+        end else if lIncludeReferences then
+          lRow.Values['reference'] := Null;
+        if Assigned(Visit) then begin
+          Visit(lRow, lRefWinner);
+          lRows.Clear;
         end;
       end;
     end;
@@ -1444,7 +1542,13 @@ var
   end;
 
 begin
-  xeCellRejectUnknownArgs(AArgs, ['file', 'formId', 'grid', 'offset', 'limit']);
+  xeCellRejectUnknownArgs(AArgs, ['file', 'formId', 'grid', 'offset', 'limit', 'includeReferences']);
+  lIncludeReferences := False;
+  if AArgs.Contains('includeReferences') then begin
+    if AArgs.Types['includeReferences'] <> jdtBool then
+      raise xeAutomationInvalidRequest('world.large_references includeReferences must be boolean');
+    lIncludeReferences := AArgs.B['includeReferences'];
+  end;
   if not (wbGameMode in [gmTES5, gmSSE, gmFO4, gmSF1]) then
     raise ExeAutomationError.Create(xeAutomationErrorUnsupportedGameMode,
       'Large references are supported for TES5, Fallout 4 and Starfield');
@@ -1501,8 +1605,154 @@ begin
   end;
 end;
 
+function xeAutomationWorldLargeReferences(const AArgs: TJsonObject): TJsonObject;
+begin
+  Result := xeCellLargeReferences(AArgs, nil);
+end;
+
+{$I xeAutomationWorldExport.inc}
+
+type
+  TxeCellCount = record
+    Cell: IwbMainRecord;
+    ID: Cardinal;
+    Interior: Boolean;
+    Refr, Achr: Integer;
+  end;
+
+// CELL group membership, not XCLC absence, distinguishes actual interiors from
+// persistent cells under WRLD. Do not descend into their REFRs while scanning
+// for CELLs. Count the very same live, deduplicated rows as cell.references;
+// this skips model, transform, texture and lighting reads for the entire file.
+function xeAutomationWorldCellSummary(const Args: TJsonObject): TJsonObject;
+var
+  Plugin: IwbFile;
+  Cells: TList<TxeCellCount>;
+  Refs: TxeCellRefList;
+  Seen: TDictionary<Cardinal, Byte>;
+  Filter, Interior, ByCount: Boolean;
+  Sort: string;
+  Offset, Limit, Last: Integer;
+  Items: TJsonArray;
+
+  function PageArg(const Key: string; Default, Min, Max: Integer): Integer;
+  begin
+    if not Args.Contains(Key) then Exit(Default);
+    if not (Args.Types[Key] in [jdtInt, jdtLong]) or (Args.L[Key] < Min) or (Args.L[Key] > Max) then
+      raise xeAutomationInvalidRequest(Format('world.cell_summary %s must be %d..%d', [Key, Min, Max]));
+    Result := Args.I[Key];
+  end;
+
+  procedure AddCell(const Cell: IwbMainRecord; IsInterior: Boolean);
+  var Origin, Version: IwbMainRecord; Count: TxeCellCount;
+      Scanned: Integer; Truncated: Boolean;
+  begin
+    Origin := Cell.MasterOrSelf;
+    Count.Cell := Origin.HighestOverrideOrSelf[High(Integer)];
+    Count.ID := Cell.LoadOrderFormID.ToCardinal;
+    Count.Interior := IsInterior;
+    Count.Refr := 0;
+    Count.Achr := 0;
+    Scanned := 0;
+    Truncated := False;
+    Refs.Clear;
+    Seen.Clear;
+    for var i := -1 to Pred(Origin.OverrideCount) do begin
+      if i < 0 then Version := Origin else Version := Origin.Overrides[i];
+      xeCellCollectGroup(Version.ChildGroup, 0, High(Integer), Origin, Seen, Refs, Scanned, Truncated);
+    end;
+    for var Ref in Refs do
+      if Ref.Signature = 'ACHR' then Inc(Count.Achr) else Inc(Count.Refr);
+    Cells.Add(Count);
+  end;
+
+  procedure Visit(const Group: IwbGroupRecord; IsInterior: Boolean);
+  var Child: IwbElement; Nested: IwbGroupRecord; Cell: IwbMainRecord;
+  begin
+    if not Assigned(Group) then Exit;
+    for var i := 0 to Pred(Group.ElementCount) do begin
+      Child := Group.Elements[i];
+      if Supports(Child, IwbGroupRecord, Nested) then begin
+        if Nested.GroupType in [1, 2, 3, 4, 5] then Visit(Nested, IsInterior);
+      end else if Supports(Child, IwbMainRecord, Cell) and (Cell.Signature = 'CELL') then
+        AddCell(Cell, IsInterior);
+    end;
+  end;
+
+begin
+  for var i := 0 to Pred(Args.Count) do
+    if not MatchText(Args.Names[i], ['file', 'interior', 'offset', 'limit', 'sort']) then
+      raise xeAutomationInvalidRequest('Unknown world.cell_summary argument: ' + Args.Names[i]);
+  Plugin := xeAutomationRequirePluginFile(xeAutomationRequireStringArg(Args, 'file'));
+  Filter := Args.Contains('interior');
+  if Filter and (Args.Types['interior'] <> jdtBool) then
+    raise xeAutomationInvalidRequest('world.cell_summary interior must be boolean');
+  Interior := Filter and Args.B['interior'];
+  Sort := 'formId';
+  if Args.Contains('sort') then Sort := xeAutomationRequireStringArg(Args, 'sort');
+  ByCount := SameText(Sort, 'count');
+  if not ByCount and not SameText(Sort, 'formId') then
+    raise xeAutomationInvalidRequest('world.cell_summary sort must be count or formId');
+  Offset := PageArg('offset', 0, 0, High(Integer));
+  Limit := PageArg('limit', 2000, 1, 16000);
+  Cells := TList<TxeCellCount>.Create;
+  Refs := TxeCellRefList.Create;
+  Seen := TDictionary<Cardinal, Byte>.Create;
+  try
+    if not Filter or Interior then Visit(Plugin.GroupBySignature['CELL'], True);
+    if not Filter or not Interior then Visit(Plugin.GroupBySignature['WRLD'], False);
+    Cells.Sort(TComparer<TxeCellCount>.Construct(
+      function(const Left, Right: TxeCellCount): Integer
+      begin
+        if ByCount then begin
+          Result := (Right.Refr + Right.Achr) - (Left.Refr + Left.Achr);
+          if Result <> 0 then Exit;
+        end;
+        if Left.ID < Right.ID then Result := -1
+        else if Left.ID > Right.ID then Result := 1
+        else Result := 0;
+      end));
+    Result := TJsonObject.Create;
+    try
+      Result.S['file'] := Plugin.FileName;
+      Result.B['winning'] := True;
+      Result.S['sort'] := Sort;
+      Result.I['offset'] := Offset;
+      Result.I['limit'] := Limit;
+      Result.I['total'] := Cells.Count;
+      Items := Result.A['cells'];
+      Last := Cells.Count;
+      if (Offset < Last) and (Limit < Last - Offset) then Last := Offset + Limit;
+      for var i := Offset to Pred(Last) do begin
+        var Entry := Cells[i];
+        var Item := Items.AddObject;
+        Item.S['formId'] := IntToHex(Entry.ID, 8);
+        Item.S['editorId'] := Entry.Cell.EditorID;
+        Item.B['interior'] := Entry.Interior;
+        Item.I['refr'] := Entry.Refr;
+        Item.I['achr'] := Entry.Achr;
+        Item.I['total'] := Entry.Refr + Entry.Achr;
+        if Entry.Cell.IsDeleted then Item.B['deleted'] := True;
+        if not Entry.Cell._File.Equals(Plugin) then Item.S['sourceFile'] := Entry.Cell._File.FileName;
+      end;
+      Result.I['returned'] := Items.Count;
+      Result.B['truncated'] := Last < Cells.Count;
+      if Last < Cells.Count then Result.I['nextOffset'] := Last;
+    except
+      Result.Free;
+      raise;
+    end;
+  finally
+    Seen.Free;
+    Refs.Free;
+    Cells.Free;
+  end;
+end;
+
 procedure xeAutomationRegisterCellCommands;
 begin
+  xeAutomationRegisterCommand('world.export_placements', xeAutomationWorldExportPlacements);
+  xeAutomationRegisterCommand('world.cell_summary', xeAutomationWorldCellSummary);
   xeAutomationRegisterCommand('cell.references', xeAutomationCellReferences);
   xeAutomationRegisterCommand('world.large_references', xeAutomationWorldLargeReferences);
 end;

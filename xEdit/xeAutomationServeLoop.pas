@@ -40,6 +40,7 @@ uses
   xeAutomationCommandsRecords,
   xeAutomationCommandsTerrain,
   xeAutomationCommandsCells,
+  xeAutomationCommandsActors,
   xeAutomationCommandsScripts,
   xeAutomationHostCli,
   xeAutomationTransportPipe;
@@ -257,6 +258,7 @@ begin
     xeAutomationRegisterRecordsCommands;
     xeAutomationRegisterTerrainCommands;
     xeAutomationRegisterCellCommands;
+    xeAutomationRegisterActorCommands;
     xeAutomationRegisterElementsCommands;
     // Scripts run against loaded data and locator resolution, so expose them only
     // after the session/files/records/elements command surface has been wired.
